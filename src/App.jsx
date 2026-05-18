@@ -1,1003 +1,1630 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
-const USERS = [
-  { username: "admin", password: "admin123", role: "admin", name: "Administrator" },
-  { username: "staff", password: "staff123", role: "staff", name: "Finance Staff" },
+/* ═══════════════════════════════════════════════════════════════
+   CONSTANTS
+═══════════════════════════════════════════════════════════════ */
+const APP = "ProjectFree", VER = "3.0 Pro";
+const FY = ["2023-2024","2024-2025","2025-2026","2026-2027","2027-2028"];
+const VEH_TYPES = ["Two Wheeler","Three Wheeler","Four Wheeler","Commercial","Tractor","Auto"];
+const PAY_MODES = ["Cash","UPI","Bank Transfer","Cheque","NEFT","RTGS","DD"];
+const ROLES = ["admin","manager","staff","agent"];
+const EXP_CATS = ["Office Rent","Electricity","Staff Salary","Petrol","Stationery","Maintenance","Miscellaneous"];
+const RELATIONS = ["Father","Husband","Brother","Sister","Friend","Colleague","Other"];
+const SEED_USERS = [
+  {id:"u1",username:"admin",password:"admin123",name:"Administrator",role:"admin",active:true},
+  {id:"u2",username:"manager",password:"mgr123",name:"Branch Manager",role:"manager",active:true},
+  {id:"u3",username:"staff",password:"staff123",name:"Finance Staff",role:"staff",active:true},
+  {id:"u4",username:"agent",password:"agent123",name:"Collection Agent",role:"agent",active:true},
 ];
-
-const FINANCIAL_YEARS = ["2024-2025", "2025-2026", "2026-2027", "2027-2028"];
-
-const genId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-const formatCurrency = (n) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(n) || 0);
-
-const formatDate = (d) => {
-  if (!d) return "—";
-  const dt = new Date(d);
-  return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+const DEF_SETTINGS = {
+  company:{name:"Sri Selvavinayaga Auto Finance",address:"No. 12, Main Road",phone:"9876543210",email:"",city:"Madurai",fy:"2026-2027",branch:"Main Branch",hpPrefix:"A",state:"Tamil Nadu"},
+  receiptPrefix:"RCP",nextRcptNo:178,latePerDay:2,smsApi:"",
+  smsTpl:"Hi {name}, EMI of Rs.{emi} due on {date}. Pay now. -{company}",autoSms:false,
 };
 
-const daysBetween = (d1, d2) => Math.floor((d2 - d1) / 86400000);
+/* ═══════════════════════════════════════════════════════════════
+   UTILS
+═══════════════════════════════════════════════════════════════ */
+const fmt = n => new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format(Number(n)||0);
+const fmtN = (n,d=2) => new Intl.NumberFormat("en-IN",{maximumFractionDigits:d}).format(Number(n)||0);
+const fmtD = d => {if(!d)return"—";try{return new Date(d).toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});}catch{return"—";}};
+const tod = () => new Date().toISOString().slice(0,10);
+const gid = () => Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const ldays = due => {if(!due)return 0;const d=new Date(due);d.setHours(0,0,0,0);const n=new Date();n.setHours(0,0,0,0);return n>d?Math.floor((n-d)/86400000):0;};
+const addM = (ds,m) => {if(!ds)return"";const d=new Date(ds);d.setMonth(d.getMonth()+m);return d.toISOString().slice(0,10);};
 
-const calcLateDays = (dueDate) => {
-  if (!dueDate) return 0;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDate); due.setHours(0, 0, 0, 0);
-  return today > due ? daysBetween(due, today) : 0;
+/* ═══════════════════════════════════════════════════════════════
+   STORAGE
+═══════════════════════════════════════════════════════════════ */
+const DB = {
+  async get(k){try{const r=await window.storage.get(k);return r?JSON.parse(r.value):null;}catch{return null;}},
+  async set(k,v){try{await window.storage.set(k,JSON.stringify(v));}catch{}},
 };
 
-// ── Styles ──────────────────────────────────────────────────────────────────
-const S = {
-  app: { display: "flex", height: "100vh", fontFamily: "'DM Sans', sans-serif", background: "#F0F2F5", overflow: "hidden" },
-  sidebar: { width: 240, background: "#0B1628", display: "flex", flexDirection: "column", flexShrink: 0, overflowY: "auto" },
-  sidebarHeader: { padding: "24px 20px 16px", borderBottom: "1px solid rgba(255,255,255,0.07)" },
-  logo: { color: "#F59E0B", fontWeight: 700, fontSize: 18, letterSpacing: "-0.3px", margin: 0 },
-  logoSub: { color: "rgba(255,255,255,0.35)", fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase", marginTop: 2 },
-  navSection: { padding: "12px 0" },
-  navLabel: { color: "rgba(255,255,255,0.25)", fontSize: 10, fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", padding: "0 16px 6px" },
-  navBtn: (active) => ({
-    display: "flex", alignItems: "center", gap: 10, width: "100%", border: "none", cursor: "pointer",
-    padding: "9px 16px", fontSize: 13, fontWeight: active ? 600 : 400, textAlign: "left",
-    background: active ? "rgba(245,158,11,0.15)" : "transparent",
-    color: active ? "#F59E0B" : "rgba(255,255,255,0.6)",
-    borderLeft: active ? "3px solid #F59E0B" : "3px solid transparent",
-    transition: "all 0.15s",
-  }),
-  main: { flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" },
-  topbar: { background: "#fff", borderBottom: "1px solid #E5E7EB", padding: "0 28px", height: 60, display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 },
-  pageTitle: { fontSize: 16, fontWeight: 600, color: "#111827", margin: 0 },
-  content: { flex: 1, overflowY: "auto", padding: 28 },
-  card: { background: "#fff", borderRadius: 12, border: "1px solid #E5E7EB", padding: "20px 24px", marginBottom: 20 },
-  statGrid: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginBottom: 24 },
-  statCard: (color) => ({ background: "#fff", borderRadius: 12, border: `1px solid #E5E7EB`, padding: "16px 20px", borderTop: `3px solid ${color}` }),
-  statLabel: { fontSize: 11, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "#6B7280", marginBottom: 6 },
-  statValue: { fontSize: 24, fontWeight: 700, color: "#111827" },
-  statSub: { fontSize: 12, color: "#9CA3AF", marginTop: 4 },
-  btn: (variant = "primary") => ({
-    border: "none", borderRadius: 8, padding: "9px 18px", fontSize: 13, fontWeight: 600, cursor: "pointer",
-    background: variant === "primary" ? "#F59E0B" : variant === "danger" ? "#EF4444" : variant === "success" ? "#10B981" : "#F3F4F6",
-    color: variant === "primary" ? "#fff" : variant === "danger" ? "#fff" : variant === "success" ? "#fff" : "#374151",
-    transition: "opacity 0.15s",
-  }),
-  btnSm: (variant = "ghost") => ({
-    border: "none", borderRadius: 6, padding: "5px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer",
-    background: variant === "primary" ? "#F59E0B" : variant === "danger" ? "#FEE2E2" : variant === "success" ? "#D1FAE5" : "#F3F4F6",
-    color: variant === "primary" ? "#fff" : variant === "danger" ? "#DC2626" : variant === "success" ? "#059669" : "#374151",
-  }),
-  input: { width: "100%", padding: "9px 12px", border: "1.5px solid #E5E7EB", borderRadius: 8, fontSize: 13, color: "#111827", background: "#fff", boxSizing: "border-box", outline: "none", fontFamily: "inherit" },
-  label: { fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 5, display: "block" },
-  grid2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px 20px" },
-  grid3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px 20px" },
-  table: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
-  th: { padding: "10px 14px", background: "#F9FAFB", color: "#6B7280", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "left", borderBottom: "1px solid #E5E7EB" },
-  td: { padding: "11px 14px", borderBottom: "1px solid #F3F4F6", color: "#374151", verticalAlign: "middle" },
-  badge: (color) => ({
-    display: "inline-block", padding: "2px 10px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-    background: color === "green" ? "#D1FAE5" : color === "red" ? "#FEE2E2" : color === "amber" ? "#FEF3C7" : "#F3F4F6",
-    color: color === "green" ? "#065F46" : color === "red" ? "#991B1B" : color === "amber" ? "#92400E" : "#374151",
-  }),
-  searchBar: { display: "flex", gap: 10, marginBottom: 20, alignItems: "center" },
-  modal: { position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 },
-  modalBox: { background: "#fff", borderRadius: 16, width: "100%", maxWidth: 780, maxHeight: "90vh", overflowY: "auto", boxShadow: "0 25px 60px rgba(0,0,0,0.2)" },
-  modalHeader: { padding: "20px 28px", borderBottom: "1px solid #E5E7EB", display: "flex", justifyContent: "space-between", alignItems: "center" },
-  modalBody: { padding: "24px 28px" },
-  divider: { border: "none", borderTop: "1px solid #E5E7EB", margin: "20px 0" },
-  sectionTitle: { fontSize: 13, fontWeight: 700, color: "#F59E0B", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 14 },
-  receiptBox: { background: "#F9FAFB", border: "1.5px dashed #D1D5DB", borderRadius: 10, padding: "20px 24px" },
+/* ═══════════════════════════════════════════════════════════════
+   DESIGN — Express Finance System palette
+   Dark navy sidebar, forest green header, aqua receipt background
+═══════════════════════════════════════════════════════════════ */
+const C = {
+  /* sidebar */
+  sb:"#09192F", sbH:"rgba(0,0,0,.28)", sbS:"rgba(255,255,255,.06)",
+  sbT:"rgba(255,255,255,.6)", sbA:"rgba(255,200,0,.14)", sbAcc:"#FFD600",
+  /* header — like Express Finance green bar */
+  hdr:"#15381F", hdrT:"#7DDBA0", hdrS:"rgba(255,255,255,.35)",
+  /* receipt background — aqua green from screenshot */
+  rcBg:"#A8D5C8", rcBdr:"#2E8B57", rcHdr:"#2E7D52",
+  /* app background */
+  bg:"#E6ECF2", white:"#FFFFFF",
+  /* borders & text */
+  bdr:"#C5D2DB", tx:"#152535", txM:"#3A5168", txMt:"#637A8E",
+  /* status colors */
+  green:"#15803D", gLt:"#DCFCE7",
+  red:"#B91C1C", rLt:"#FEE2E2",
+  blue:"#1D4ED8", bLt:"#DBEAFE",
+  amber:"#D97706", aLt:"#FEF3C7",
+  purple:"#6D28D9", pLt:"#EDE9FE",
+  /* table */
+  str:"#F6F9FC", hov:"#EEF4FF",
 };
 
-// ── Storage helpers ──────────────────────────────────────────────────────────
-const useStorage = () => {
-  const load = useCallback(async (key) => {
-    try {
-      const r = await window.storage.get(key);
-      return r ? JSON.parse(r.value) : null;
-    } catch { return null; }
-  }, []);
-  const save = useCallback(async (key, val) => {
-    try { await window.storage.set(key, JSON.stringify(val)); } catch { }
-  }, []);
-  return { load, save };
-};
+/* ═══════════════════════════════════════════════════════════════
+   GLOBAL CSS
+═══════════════════════════════════════════════════════════════ */
+const GCS = `
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700;800&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'IBM Plex Sans',sans-serif;}
+::-webkit-scrollbar{width:5px;height:5px;}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.2);border-radius:6px;}
+.tr:hover td{background:${C.hov}!important;}
+.nb:hover{background:rgba(255,255,255,.07)!important;color:rgba(255,255,255,.9)!important;}
+.btn:hover{opacity:.85;}
+@media print{.np{display:none!important;}}
+`;
 
-// ── Form helpers ─────────────────────────────────────────────────────────────
-const Field = ({ label, children, span }) => (
-  <div style={{ gridColumn: span ? `span ${span}` : undefined }}>
-    <label style={S.label}>{label}</label>
-    {children}
+/* ═══════════════════════════════════════════════════════════════
+   ATOMS
+═══════════════════════════════════════════════════════════════ */
+const I = ({v,on,type="text",ph,ro,rows,style:sx={}}) => {
+  const base = {width:"100%",padding:"5px 8px",border:`1.5px solid ${C.bdr}`,borderRadius:4,fontSize:12,
+    color:C.tx,background:ro?"#EEF3F7":C.white,outline:"none",fontFamily:"'IBM Plex Sans',sans-serif",...sx};
+  return rows
+    ? <textarea value={v||""} onChange={on} placeholder={ph} readOnly={ro} rows={rows} style={{...base,resize:"vertical"}}/>
+    : <input value={v||""} onChange={on} type={type} placeholder={ph} readOnly={ro} style={base}/>;
+};
+const Sl = ({v,on,opts,sx={}}) => (
+  <select value={v||""} onChange={on}
+    style={{width:"100%",padding:"5px 8px",border:`1.5px solid ${C.bdr}`,borderRadius:4,fontSize:12,
+      color:C.tx,background:C.white,outline:"none",fontFamily:"inherit",...sx}}>
+    {opts.map(o=><option key={o.value??o} value={o.value??o}>{o.label??o}</option>)}
+  </select>
+);
+const Lb = ({c}) => <label style={{display:"block",fontSize:10,fontWeight:600,color:C.txMt,marginBottom:3,
+  textTransform:"uppercase",letterSpacing:".06em"}}>{c}</label>;
+const Fd = ({label,children,span,mt}) => (
+  <div style={{gridColumn:span?`span ${span}`:undefined,marginTop:mt}}>
+    <Lb c={label}/>{children}
+  </div>
+);
+const Bt = ({c,on,v="primary",sm,dis,sx={}}) => {
+  const bg = {primary:C.amber,success:C.green,danger:C.red,info:C.blue,purple:C.purple,outline:"transparent",secondary:"#DEE6EE"}[v]||C.amber;
+  const co = v==="outline"||v==="secondary"?C.tx:"#fff";
+  return <button onClick={on} disabled={dis} className="btn"
+    style={{border:v==="outline"?`1.5px solid ${C.bdr}`:"none",borderRadius:5,
+      padding:sm?"4px 11px":"6px 14px",fontSize:sm?11:12,fontWeight:700,
+      cursor:dis?"not-allowed":"pointer",background:dis?"#C5D2DB":bg,
+      color:dis?"#8A9BAA":co,fontFamily:"inherit",whiteSpace:"nowrap",
+      opacity:dis?.7:1,transition:"opacity .15s",...sx}}>{c}</button>;
+};
+const Bdg = ({c,color="gray"}) => {
+  const m = {green:[C.gLt,"#065F46"],red:[C.rLt,"#991B1B"],amber:[C.aLt,"#92400E"],
+    blue:[C.bLt,"#1E40AF"],purple:[C.pLt,"#4C1D95"],gray:["#F1F5F9",C.txM]};
+  const [bg,tc] = m[color]||m.gray;
+  return <span style={{display:"inline-block",padding:"2px 8px",borderRadius:10,fontSize:10,
+    fontWeight:700,background:bg,color:tc,fontFamily:"'IBM Plex Mono',monospace"}}>{c}</span>;
+};
+const SB = ({t,icon}) => <div style={{fontSize:10,fontWeight:700,color:C.rcHdr,textTransform:"uppercase",
+  letterSpacing:".1em",borderBottom:`2px solid ${C.rcHdr}`,paddingBottom:4,
+  margin:"14px 0 10px",display:"flex",alignItems:"center",gap:6}}>{icon&&<span>{icon}</span>}{t}</div>;
+const HR = () => <hr style={{border:"none",borderTop:`1px solid ${C.bdr}`,margin:"10px 0"}}/>;
+
+/* Table helpers */
+const TW = ({children}) => <div style={{overflowX:"auto",borderRadius:7,border:`1px solid ${C.bdr}`,background:C.white}}>{children}</div>;
+const TH = ({c,r,ct}) => <th style={{padding:"7px 9px",background:"#E8EEF5",color:C.txM,fontWeight:700,fontSize:10,
+  textTransform:"uppercase",letterSpacing:".05em",textAlign:r?"right":ct?"center":"left",
+  borderBottom:`2px solid ${C.bdr}`,whiteSpace:"nowrap",fontFamily:"'IBM Plex Mono',monospace"}}>{c}</th>;
+const TD = ({c,r,bold,col,sm,mn,ct}) => <td style={{padding:"7px 9px",borderBottom:"1px solid #EEF2F7",
+  color:col||C.tx,textAlign:r?"right":ct?"center":"left",fontWeight:bold?700:400,
+  fontSize:sm?10:12,verticalAlign:"middle",fontFamily:mn?"'IBM Plex Mono',monospace":"inherit"}}>{c}</td>;
+
+/* Modal */
+const Mo = ({title,sub,onClose,children,width=760,footer}) => (
+  <div style={{position:"fixed",inset:0,background:"rgba(5,12,25,.6)",zIndex:400,
+    display:"flex",alignItems:"center",justifyContent:"center",padding:14}}
+    onClick={e=>e.target===e.currentTarget&&onClose()}>
+    <div style={{background:C.white,borderRadius:10,width:"100%",maxWidth:width,maxHeight:"93vh",
+      overflowY:"auto",boxShadow:"0 28px 80px rgba(0,0,0,.45)",display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"11px 18px",background:C.hdr,borderRadius:"10px 10px 0 0",
+        display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
+        <div><div style={{color:"#fff",fontWeight:700,fontSize:14}}>{title}</div>
+          {sub&&<div style={{color:C.hdrT,fontSize:11,marginTop:2}}>{sub}</div>}</div>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"rgba(255,255,255,.6)",fontSize:20,cursor:"pointer"}}>✕</button>
+      </div>
+      <div style={{padding:"16px 20px",overflowY:"auto",flex:1}}>{children}</div>
+      {footer&&<div style={{padding:"10px 20px",borderTop:`1px solid ${C.bdr}`,display:"flex",gap:8,justifyContent:"flex-end",background:"#F4F7FA",borderRadius:"0 0 10px 10px",flexShrink:0}}>{footer}</div>}
+    </div>
   </div>
 );
 
-const Input = ({ value, onChange, placeholder, type = "text", readOnly }) => (
-  <input style={{ ...S.input, background: readOnly ? "#F9FAFB" : "#fff" }}
-    type={type} value={value} onChange={onChange} placeholder={placeholder} readOnly={readOnly} />
+/* Stat card */
+const SC = ({label,value,sub,color,icon}) => (
+  <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"12px 15px",borderLeft:`4px solid ${color}`}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+      <div>
+        <p style={{fontSize:9,fontWeight:600,textTransform:"uppercase",letterSpacing:".07em",color:C.txMt,margin:"0 0 4px"}}>{label}</p>
+        <p style={{fontSize:20,fontWeight:800,color:C.tx,margin:"0 0 2px",fontFamily:"'IBM Plex Mono',monospace"}}>{value}</p>
+        {sub&&<p style={{fontSize:10,color:C.txMt,margin:0}}>{sub}</p>}
+      </div>
+      {icon&&<span style={{fontSize:20,opacity:.45}}>{icon}</span>}
+    </div>
+  </div>
 );
 
-const Select = ({ value, onChange, options }) => (
-  <select style={S.input} value={value} onChange={onChange}>
-    {options.map(o => <option key={o.value ?? o} value={o.value ?? o}>{o.label ?? o}</option>)}
-  </select>
-);
-
-// ── Login Screen ─────────────────────────────────────────────────────────────
-const LoginScreen = ({ onLogin }) => {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-
-  const handleLogin = () => {
-    const user = USERS.find(u => u.username === username && u.password === password);
-    if (user) { setError(""); onLogin(user); }
-    else setError("Invalid username or password");
+/* ═══════════════════════════════════════════════════════════════
+   CALCULATOR — Ctrl+F12
+═══════════════════════════════════════════════════════════════ */
+const Calc = ({onClose}) => {
+  const [disp,setDisp] = useState("0");
+  const [prev,setPrev] = useState(null);
+  const [op,setOp] = useState(null);
+  const [fresh,setFresh] = useState(true);
+  const [mem,setMem] = useState(0);
+  const press = v => {
+    if(v==="C"){setDisp("0");setPrev(null);setOp(null);setFresh(true);return;}
+    if(v==="CE"){setDisp("0");setFresh(true);return;}
+    if(v==="±"){setDisp(d=>String(-parseFloat(d)||0));return;}
+    if(v==="%"){setDisp(d=>String(parseFloat(d)/100));return;}
+    if(v==="M+"){setMem(m=>m+parseFloat(disp));return;}
+    if(v==="MR"){setDisp(String(mem));setFresh(false);return;}
+    if(v==="MC"){setMem(0);return;}
+    if(["+","-","×","÷"].includes(v)){setPrev(parseFloat(disp));setOp(v);setFresh(true);return;}
+    if(v==="="){
+      if(prev===null||!op)return;
+      const b=parseFloat(disp);
+      const r=op==="+"?prev+b:op==="-"?prev-b:op==="×"?prev*b:b?prev/b:0;
+      setDisp(String(parseFloat(r.toFixed(10))));setPrev(null);setOp(null);setFresh(true);return;
+    }
+    if(v==="."){if(fresh){setDisp("0.");setFresh(false);}else if(!disp.includes("."))setDisp(d=>d+".");return;}
+    if(fresh){setDisp(v==="0"?"0":v);setFresh(false);}
+    else setDisp(d=>d==="0"?v:d+v);
   };
-
+  const rows=[["MC","MR","M+","CE"],["C","±","%","÷"],["7","8","9","×"],["4","5","6","-"],["1","2","3","+"],[["0",2],".",["=",1,1]]];
   return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(135deg, #0B1628 0%, #1E3A5F 100%)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 400 }}>
-        <div style={{ textAlign: "center", marginBottom: 36 }}>
-          <div style={{ width: 64, height: 64, background: "#F59E0B", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px", fontSize: 28 }}>🏦</div>
-          <h1 style={{ color: "#fff", margin: 0, fontSize: 26, fontWeight: 700, letterSpacing: "-0.5px" }}>ProjectFree</h1>
-          <p style={{ color: "rgba(255,255,255,0.45)", marginTop: 6, fontSize: 13 }}>Vehicle Finance Management System</p>
+    <div style={{position:"fixed",bottom:72,right:18,zIndex:700,background:"#1A1A2E",borderRadius:18,
+      padding:16,boxShadow:"0 24px 64px rgba(0,0,0,.6)",width:244,userSelect:"none",fontFamily:"'IBM Plex Mono',monospace"}}>
+      <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}>
+        <span style={{color:"#FFD600",fontWeight:700,fontSize:11}}>🖩 Calculator <span style={{color:"rgba(255,255,255,.3)",fontSize:9}}>Ctrl+F12</span></span>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#777",cursor:"pointer",fontSize:16}}>✕</button>
+      </div>
+      <div style={{background:"#000",borderRadius:10,padding:"8px 12px",marginBottom:10}}>
+        <div style={{color:"rgba(255,255,255,.3)",fontSize:10,minHeight:14,textAlign:"right"}}>
+          {mem!==0&&<span>M:{fmtN(mem)} </span>}{prev!==null?`${fmtN(prev,6)} ${op}`:""}</div>
+        <div style={{color:"#fff",fontSize:26,fontWeight:300,textAlign:"right",overflow:"hidden",textOverflow:"ellipsis"}}>{disp}</div>
+      </div>
+      {rows.map((row,ri)=>(
+        <div key={ri} style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:5,marginBottom:5}}>
+          {row.map((cell,ci)=>{
+            const[label,span,isEq]=Array.isArray(cell)?cell:[cell,1,0];
+            const isOp=["+","-","×","÷","="].includes(label);
+            const isCl=["C","CE"].includes(label);
+            const isMm=["MC","MR","M+"].includes(label);
+            return <button key={ci} onClick={()=>press(label)}
+              style={{gridColumn:`span ${span}`,padding:"12px 0",borderRadius:9,border:"none",cursor:"pointer",
+                fontSize:14,fontWeight:600,
+                background:isEq?"#FF9500":isOp?"#FF6B35":isCl?"#636366":isMm?"#2C2C3E":"#2C2C2E",
+                color:isMm?"rgba(255,255,255,.45)":"#fff"}}>{label}</button>;
+          })}
         </div>
-        <div style={{ background: "#fff", borderRadius: 16, padding: "32px 36px", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
-          <h2 style={{ margin: "0 0 24px", fontSize: 16, fontWeight: 600, color: "#111827" }}>Finance Office Login</h2>
-          {error && <div style={{ background: "#FEE2E2", color: "#991B1B", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 16 }}>{error}</div>}
-          <label style={S.label}>Username</label>
-          <input style={{ ...S.input, marginBottom: 14 }} value={username} onChange={e => setUsername(e.target.value)} placeholder="Enter username" />
-          <label style={S.label}>Password</label>
-          <input style={{ ...S.input, marginBottom: 24 }} type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password"
-            onKeyDown={e => e.key === "Enter" && handleLogin()} />
-          <button style={{ ...S.btn("primary"), width: "100%", padding: "12px" }} onClick={handleLogin}>Sign In →</button>
-          <p style={{ marginTop: 16, fontSize: 12, color: "#9CA3AF", textAlign: "center" }}>
-            Admin: admin / admin123 &nbsp;|&nbsp; Staff: staff / staff123
-          </p>
+      ))}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════
+   LOGIN
+═══════════════════════════════════════════════════════════════ */
+const Login = ({onLogin,co}) => {
+  const [u,setU]=useState(""), [pw,setPw]=useState(""), [err,setErr]=useState(""), [users,setUsr]=useState(SEED_USERS);
+  useEffect(()=>{DB.get("pf_usr").then(d=>d&&setUsr(d));}, []);
+  const go = () => {
+    const usr = users.find(x=>x.username===u&&x.password===pw&&x.active);
+    if(usr){setErr("");onLogin(usr);}else setErr("Invalid username or password.");
+  };
+  return (
+    <div style={{minHeight:"100vh",background:`linear-gradient(145deg,${C.sb} 0%,#0F2744 55%,#081E12 100%)`,
+      display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'IBM Plex Sans',sans-serif"}}>
+      <div style={{width:400}}>
+        <div style={{textAlign:"center",marginBottom:26}}>
+          <div style={{width:62,height:62,background:C.amber,borderRadius:15,display:"flex",
+            alignItems:"center",justifyContent:"center",margin:"0 auto 13px",fontSize:26,
+            boxShadow:`0 8px 28px ${C.amber}55`}}>🏦</div>
+          <h1 style={{color:"#fff",margin:0,fontSize:25,fontWeight:800,letterSpacing:"-.4px"}}>{APP}</h1>
+          <p style={{color:C.hdrT,marginTop:5,fontSize:12}}>{co?.name||"Vehicle Finance Management System"}</p>
+          {co?.city&&<p style={{color:C.hdrS,fontSize:11,marginTop:2}}>{co.city} · {co.branch||"Main Branch"}</p>}
+        </div>
+        <div style={{background:C.white,borderRadius:14,padding:"26px 30px",boxShadow:"0 24px 70px rgba(0,0,0,.45)"}}>
+          <h2 style={{margin:"0 0 18px",fontSize:15,fontWeight:700}}>Finance Office Login</h2>
+          {err&&<div style={{background:C.rLt,color:"#991B1B",padding:"8px 12px",borderRadius:6,fontSize:12,marginBottom:12,fontWeight:600}}>⚠ {err}</div>}
+          <Lb c="Username"/><I v={u} on={e=>setU(e.target.value)} ph="Enter username" sx={{marginBottom:11}}/>
+          <Lb c="Password"/><I v={pw} on={e=>setPw(e.target.value)} type="password" ph="Enter password" sx={{marginBottom:18}}/>
+          <Bt c="Sign In →" on={go} sx={{width:"100%",padding:"10px",fontSize:14}}/>
+          <div style={{marginTop:13,background:"#F4F7FA",borderRadius:8,padding:"10px 12px"}}>
+            <p style={{fontSize:9,color:C.txMt,margin:"0 0 4px",fontWeight:700,textTransform:"uppercase",letterSpacing:".07em"}}>Default Credentials</p>
+            {SEED_USERS.map(u=><p key={u.id} style={{fontSize:10,color:C.txM,margin:"1px 0",fontFamily:"'IBM Plex Mono',monospace"}}>{u.username}/{u.password} <span style={{color:C.txMt}}>({u.role})</span></p>)}
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-// ── Customer Form Modal ──────────────────────────────────────────────────────
-const CustomerModal = ({ customer, onSave, onClose }) => {
-  const empty = {
-    loanNumber: "", customerName: "", fatherName: "", mobile: "", address: "", occupation: "",
-    aadhaar: "", pan: "", vehicleNumber: "", vehicleName: "", engineNumber: "", chassisNumber: "",
-    loanAmount: "", interestRate: "18", emiAmount: "", loanStartDate: "", nextDueDate: "",
-    lateChargePerDay: "50", financialYear: "2026-2027",
-    guarantorName: "", guarantorMobile: "", guarantorAddress: "", guarantorRelation: "",
-    rcVerified: false, aadhaarVerified: false, panVerified: false, addressVerified: false,
-    status: "active",
-  };
-  const [form, setForm] = useState(customer ? { ...customer } : empty);
+/* ═══════════════════════════════════════════════════════════════
+   SIDEBAR — matches Optech/Express Finance layout
+═══════════════════════════════════════════════════════════════ */
+const NAV_TREE = [
+  {key:"entry",icon:"📋",label:"Entry",items:[
+    {id:"hp_ledger",label:"Hp Ledger",shortcut:"F7"},
+    {id:"hp_receipt",label:"Hp Receipt",shortcut:""},
+    {id:"hl_payment",label:"HL Payment",shortcut:""},
+    {id:"settlement",label:"Settlement",shortcut:"F6"},
+    {id:"reloan",label:"Re-Loan",shortcut:""},
+    {id:"documents",label:"Documents",shortcut:""},
+    {id:"voucher",label:"Voucher",shortcut:""},
+    {id:"postdt",label:"PostDt Cheque",shortcut:""},
+    {id:"cheque_ret",label:"Cheque Return",shortcut:""},
+  ]},
+  {key:"master",icon:"🗂",label:"Master",items:[
+    {id:"mst_model",label:"Model",shortcut:""},
+    {id:"mst_area",label:"Area",shortcut:""},
+    {id:"mst_broker",label:"Broker",shortcut:""},
+    {id:"mst_agent",label:"Agent",shortcut:""},
+    {id:"mst_rto",label:"RTO",shortcut:""},
+    {id:"mst_insurer",label:"Insur Company",shortcut:""},
+    {id:"mst_dealer",label:"Dealer",shortcut:""},
+  ]},
+  {key:"report",icon:"📊",label:"Report",items:[
+    {id:"rpt_due",label:"Current Due List",shortcut:""},
+    {id:"rpt_party",label:"Party Summary",shortcut:""},
+    {id:"rpt_cust_hist",label:"Cust History",shortcut:"F8"},
+    {id:"rpt_demand",label:"Demand Statement",shortcut:""},
+    {id:"rpt_collection",label:"Hp And Collection",shortcut:""},
+    {id:"rpt_outstanding",label:"Outstanding",shortcut:""},
+    {id:"rpt_pnl",label:"P & L Report",shortcut:""},
+    {id:"rpt_search",label:"Search Customer",shortcut:"F2"},
+  ]},
+  {key:"accounts",icon:"📒",label:"Accounts",items:[
+    {id:"acc_cash",label:"Cash Book",shortcut:"F10"},
+    {id:"acc_day",label:"Day Book",shortcut:""},
+    {id:"acc_ledger",label:"Ledger",shortcut:""},
+    {id:"acc_expense",label:"Expense Entry",shortcut:""},
+  ]},
+  {key:"features",icon:"⚙️",label:"Features",items:[
+    {id:"ft_setup",label:"General Setup",shortcut:""},
+    {id:"ft_voucher_setup",label:"Voucher Setup",shortcut:""},
+    {id:"ft_sms",label:"SMS Setting",shortcut:""},
+    {id:"ft_autosms",label:"Auto SMS",shortcut:""},
+    {id:"ft_users",label:"User",shortcut:""},
+    {id:"ft_history",label:"History",shortcut:""},
+    {id:"ft_tally",label:"Tally Updation",shortcut:""},
+    {id:"ft_calc",label:"Calculator",shortcut:"Ctrl+F12"},
+    {id:"ft_backup",label:"Backup & Restore",shortcut:""},
+  ]},
+  {key:"company",icon:"🏢",label:"Company",items:[
+    {id:"ft_setup",label:"Company Setup",shortcut:"F3"},
+  ]},
+];
+const ALL_PAGES = Object.fromEntries(NAV_TREE.flatMap(s=>s.items.map(i=>[i.id,i.label])));
 
-  const set = (key) => (e) => {
-    const val = e.target.type === "checkbox" ? e.target.checked : e.target.value;
-    setForm(f => ({ ...f, [key]: val }));
+const Sidebar = ({page,setPage,user,onLogout,onCalc}) => {
+  const [open,setOpen] = useState({entry:true,master:false,report:false,accounts:false,features:false,company:false});
+  const tog = k => setOpen(o=>({...o,[k]:!o[k]}));
+  const can = id => {
+    if(["admin","manager"].includes(user.role)) return true;
+    if(user.role==="agent") return ["hp_receipt","hp_ledger","rpt_search","rpt_due"].includes(id);
+    return !["ft_users","ft_backup","ft_tally"].includes(id);
   };
+  return (
+    <aside style={{width:212,background:C.sb,display:"flex",flexDirection:"column",flexShrink:0,overflowY:"auto",boxShadow:"4px 0 18px rgba(0,0,0,.4)"}}>
+      {/* Header */}
+      <div style={{padding:"13px 14px 9px",background:C.sbH,borderBottom:`1px solid ${C.sbS}`}}>
+        <p style={{color:C.sbAcc,fontWeight:800,fontSize:16,margin:0,letterSpacing:"-.3px",fontFamily:"'IBM Plex Mono',monospace"}}>{APP}</p>
+        <p style={{color:C.hdrS,fontSize:9,margin:"2px 0 0",textTransform:"uppercase",letterSpacing:".12em"}}>{VER}</p>
+      </div>
+      {/* Dashboard link */}
+      <button onClick={()=>setPage("dashboard")} className="nb"
+        style={{display:"flex",alignItems:"center",gap:8,width:"100%",border:"none",cursor:"pointer",
+          padding:"8px 14px",fontSize:12,fontWeight:700,
+          background:page==="dashboard"?C.sbA:"transparent",
+          color:page==="dashboard"?C.sbAcc:C.sbT,
+          borderLeft:page==="dashboard"?`3px solid ${C.sbAcc}`:"3px solid transparent"}}>
+        🏠 Dashboard
+      </button>
+      {/* Nav sections */}
+      <div style={{flex:1}}>
+        {NAV_TREE.map(sec=>(
+          <div key={sec.key}>
+            <button onClick={()=>tog(sec.key)} className="nb"
+              style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",
+                border:"none",background:open[sec.key]?C.sbS:"transparent",color:C.sbT,
+                padding:"8px 14px",fontSize:12,fontWeight:700,cursor:"pointer"}}>
+              <span>{sec.icon} {sec.label}</span>
+              <span style={{fontSize:9,opacity:.5}}>{open[sec.key]?"▼":"▶"}</span>
+            </button>
+            {open[sec.key]&&(
+              <div style={{background:"rgba(0,0,0,.15)"}}>
+                {sec.items.filter(i=>can(i.id)).map(item=>(
+                  <button key={item.id} onClick={()=>setPage(item.id)} className="nb"
+                    style={{display:"flex",alignItems:"center",justifyContent:"space-between",width:"100%",
+                      border:"none",cursor:"pointer",padding:"6px 12px 6px 26px",fontSize:11,textAlign:"left",
+                      background:page===item.id?C.sbA:"transparent",
+                      color:page===item.id?C.sbAcc:C.sbT,
+                      fontWeight:page===item.id?700:400,
+                      borderLeft:page===item.id?`3px solid ${C.sbAcc}`:"3px solid transparent"}}>
+                    <span>{item.label}</span>
+                    {item.shortcut&&<span style={{fontSize:9,opacity:.35,fontFamily:"'IBM Plex Mono',monospace"}}>{item.shortcut}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {/* Footer */}
+      <div style={{padding:"10px 12px",borderTop:`1px solid ${C.sbS}`}}>
+        <p style={{color:C.sbT,fontSize:11,margin:"0 0 1px",fontWeight:600}}>{user.name}</p>
+        <p style={{color:C.hdrS,fontSize:10,margin:"0 0 7px",textTransform:"capitalize"}}>{user.role}</p>
+        <div style={{display:"grid",gridTemplateColumns:"auto 1fr",gap:5}}>
+          <Bt c="🖩" on={onCalc} v="secondary" sm/>
+          <Bt c="Sign Out" on={onLogout} v="danger" sm sx={{width:"100%"}}/>
+        </div>
+      </div>
+    </aside>
+  );
+};
 
-  const handleSave = () => {
-    if (!form.loanNumber || !form.customerName || !form.mobile) {
-      alert("Loan Number, Customer Name and Mobile are required.");
-      return;
-    }
-    onSave({ ...form, id: form.id || genId(), payments: form.payments || [] });
-  };
+/* ═══════════════════════════════════════════════════════════════
+   TOPBAR  — green header like Express Finance System
+═══════════════════════════════════════════════════════════════ */
+const Topbar = ({page,co,user}) => (
+  <header style={{background:C.hdr,padding:"0 16px",height:44,display:"flex",alignItems:"center",
+    justifyContent:"space-between",flexShrink:0,boxShadow:"0 2px 10px rgba(0,0,0,.3)"}}>
+    <div style={{display:"flex",alignItems:"center",gap:10}}>
+      <span style={{color:"#fff",fontWeight:700,fontSize:13}}>{co?.name||APP}</span>
+      {co?.branch&&<span style={{color:C.hdrS,fontSize:11,padding:"2px 8px",background:"rgba(255,255,255,.1)",borderRadius:4}}>{co.branch}</span>}
+      <span style={{color:C.hdrS,fontSize:11,marginLeft:4}}>&rsaquo; {ALL_PAGES[page]||page==="dashboard"?"Main Dashboard":page}</span>
+    </div>
+    <div style={{display:"flex",alignItems:"center",gap:12}}>
+      <span style={{color:C.hdrS,fontSize:10,fontFamily:"'IBM Plex Mono',monospace"}}>{new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})}</span>
+      <span style={{color:C.hdrT,fontSize:11,fontWeight:600}}>{user.name}</span>
+      <Bdg c={user.role} color={user.role==="admin"?"red":user.role==="manager"?"amber":user.role==="agent"?"blue":"green"}/>
+    </div>
+  </header>
+);
 
-  const CheckField = ({ label, field }) => (
-    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#374151", cursor: "pointer" }}>
-      <input type="checkbox" checked={!!form[field]} onChange={set(field)} style={{ width: 16, height: 16, accentColor: "#F59E0B" }} />
+/* ═══════════════════════════════════════════════════════════════
+   DASHBOARD
+═══════════════════════════════════════════════════════════════ */
+const Dashboard = ({customers,expenses,setPage}) => {
+  const now=new Date();now.setHours(0,0,0,0);
+  const td=tod();
+  const act=customers.filter(c=>c.status==="active");
+  const allPay=customers.flatMap(c=>(c.payments||[]).map(p=>({...p,cN:c.customerName,hp:c.hpNumber})));
+  const todPay=allPay.filter(p=>p.date===td);
+  const todAmt=todPay.reduce((s,p)=>s+Number(p.amount||0),0);
+  const port=customers.reduce((s,c)=>s+Number(c.loanAmount||0),0);
+  const coll=allPay.reduce((s,p)=>s+Number(p.amount||0),0);
+  const over=act.filter(c=>c.nextDueDate&&new Date(c.nextDueDate)<now);
+  const mo=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
+  const moAmt=allPay.filter(p=>p.date?.startsWith(mo)).reduce((s,p)=>s+Number(p.amount||0),0);
+  const exAmt=(expenses||[]).reduce((s,e)=>s+Number(e.amount||0),0);
+  const recPay=[...allPay].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).slice(0,8);
+  return (
+    <div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:11,marginBottom:12}}>
+        <SC label="Active Loans" value={act.length} sub={`${customers.length} total`} color={C.blue} icon="📑"/>
+        <SC label="Portfolio" value={fmt(port)} sub="Disbursed" color="#7C3AED" icon="💼"/>
+        <SC label="Total Collected" value={fmt(coll)} sub="All time" color={C.green} icon="💰"/>
+        <SC label="Overdue" value={over.length} sub="Accounts" color={C.red} icon="⚠️"/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:11,marginBottom:14}}>
+        <SC label="Today Collection" value={fmt(todAmt)} sub={`${todPay.length} receipts`} color={C.amber} icon="📅"/>
+        <SC label="This Month" value={fmt(moAmt)} sub="Collection" color="#0891B2" icon="📆"/>
+        <SC label="Total Expenses" value={fmt(exAmt)} sub="All time" color="#9D174D" icon="💸"/>
+        <SC label="Net Revenue" value={fmt(coll-exAmt)} sub="Collected − Expenses" color={coll-exAmt>=0?C.green:C.red} icon="📈"/>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:13}}>
+        <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:9}}>
+            <span style={{fontSize:12,fontWeight:700}}>🔴 Overdue Accounts</span>
+            <Bt c="View All" on={()=>setPage("rpt_due")} v="secondary" sm/>
+          </div>
+          {over.slice(0,7).map(c=>{const ld=ldays(c.nextDueDate);return(
+            <div key={c.id} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #EEF2F7"}}>
+              <div><p style={{margin:0,fontWeight:700,fontSize:12}}>{c.customerName}</p>
+                <p style={{margin:0,fontSize:10,color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{c.hpNumber} · {c.regNumber||"—"}</p></div>
+              <div style={{textAlign:"right"}}>
+                <Bdg c={`${ld}d late`} color="red"/>
+                <p style={{margin:"3px 0 0",fontSize:11,fontWeight:800,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(Number(c.emiAmount||0)+ld*Number(c.latePerDay||0))}</p>
+              </div>
+            </div>);})}
+          {!over.length&&<p style={{color:C.txMt,fontSize:12,textAlign:"center",padding:"18px 0"}}>✅ No overdue accounts</p>}
+        </div>
+        <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:9}}>
+            <span style={{fontSize:12,fontWeight:700}}>💳 Recent Receipts</span>
+            <Bt c="View All" on={()=>setPage("rpt_collection")} v="secondary" sm/>
+          </div>
+          {recPay.map(p=>(
+            <div key={p.id} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #EEF2F7"}}>
+              <div><p style={{margin:0,fontWeight:700,fontSize:12}}>{p.cN}</p>
+                <p style={{margin:0,fontSize:10,color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{p.rcptNo} · {fmtD(p.date)} · {p.mode}</p></div>
+              <span style={{fontWeight:800,color:C.green,fontSize:13,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(p.amount)}</span>
+            </div>
+          ))}
+          {!recPay.length&&<p style={{color:C.txMt,fontSize:12,textAlign:"center",padding:"18px 0"}}>No payments yet.</p>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════
+   CUSTOMER FORM
+═══════════════════════════════════════════════════════════════ */
+const emptyC = () => ({
+  id:"",hpNumber:"",loanNumber:"",customerName:"",fatherName:"",mobile:"",altMobile:"",
+  address:"",area:"",city:"",aadhaar:"",pan:"",
+  regNumber:"",vehicleType:"",vehicleModel:"",company:"",engineNumber:"",chassisNumber:"",
+  loanDate:tod(),loanAmount:"",emiAmount:"",interest:"18",nextDueDate:"",installments:"12",
+  financialYear:"2026-2027",latePerDay:"2",insExpiryDate:"",
+  guarantorName:"",guarantorMobile:"",guarantorAddress:"",guarantorRelation:"",
+  aadhaarV:false,panV:false,rcV:false,addrV:false,insV:false,
+  status:"active",payments:[],dues:[],createdAt:new Date().toISOString(),
+});
+
+const CustForm = ({cust,onSave,onClose,nextHp}) => {
+  const [f,setF] = useState(cust?{...cust}:{...emptyC(),hpNumber:nextHp});
+  const s = k => e => { const v=e.target.type==="checkbox"?e.target.checked:e.target.value; setF(p=>({...p,[k]:v})); };
+  const Ck = ({k,label}) => (
+    <label style={{display:"flex",alignItems:"center",gap:6,fontSize:11,cursor:"pointer",whiteSpace:"nowrap"}}>
+      <input type="checkbox" checked={!!f[k]} onChange={s(k)} style={{accentColor:C.amber,width:14,height:14}}/>
       {label}
     </label>
   );
-
-  return (
-    <div style={S.modal} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={S.modalBox}>
-        <div style={S.modalHeader}>
-          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>{customer ? "Edit Customer File" : "New Customer File"}</h2>
-          <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 22, cursor: "pointer", color: "#6B7280" }}>✕</button>
-        </div>
-        <div style={S.modalBody}>
-          {/* Loan Info */}
-          <p style={S.sectionTitle}>📋 Loan Information</p>
-          <div style={S.grid3}>
-            <Field label="Loan Number *"><Input value={form.loanNumber} onChange={set("loanNumber")} placeholder="e.g. A001" /></Field>
-            <Field label="Financial Year">
-              <Select value={form.financialYear} onChange={set("financialYear")} options={FINANCIAL_YEARS} />
-            </Field>
-            <Field label="Status">
-              <Select value={form.status} onChange={set("status")} options={[{ value: "active", label: "Active" }, { value: "closed", label: "Closed" }, { value: "defaulted", label: "Defaulted" }]} />
-            </Field>
-          </div>
-          <hr style={S.divider} />
-          {/* Customer Info */}
-          <p style={S.sectionTitle}>👤 Customer Information</p>
-          <div style={S.grid3}>
-            <Field label="Customer Name *"><Input value={form.customerName} onChange={set("customerName")} placeholder="Full name" /></Field>
-            <Field label="Father / Husband Name"><Input value={form.fatherName} onChange={set("fatherName")} placeholder="Father/husband name" /></Field>
-            <Field label="Mobile Number *"><Input value={form.mobile} onChange={set("mobile")} placeholder="10-digit mobile" /></Field>
-            <Field label="Occupation"><Input value={form.occupation} onChange={set("occupation")} placeholder="Occupation" /></Field>
-            <Field label="Aadhaar Number"><Input value={form.aadhaar} onChange={set("aadhaar")} placeholder="12-digit Aadhaar" /></Field>
-            <Field label="PAN Number"><Input value={form.pan} onChange={set("pan")} placeholder="PAN card number" /></Field>
-            <Field label="Address" span="3"><textarea style={{ ...S.input, height: 60, resize: "vertical" }} value={form.address} onChange={set("address")} placeholder="Full address" /></Field>
-          </div>
-          <div style={{ display: "flex", gap: 24, marginTop: 12, flexWrap: "wrap" }}>
-            <CheckField label="Aadhaar Verified" field="aadhaarVerified" />
-            <CheckField label="PAN Verified" field="panVerified" />
-            <CheckField label="RC Verified" field="rcVerified" />
-            <CheckField label="Address Proof Verified" field="addressVerified" />
-          </div>
-          <hr style={S.divider} />
-          {/* Vehicle Info */}
-          <p style={S.sectionTitle}>🚗 Vehicle Details</p>
-          <div style={S.grid3}>
-            <Field label="Vehicle Number"><Input value={form.vehicleNumber} onChange={set("vehicleNumber")} placeholder="TN39 XX 0000" /></Field>
-            <Field label="Vehicle Name / Model"><Input value={form.vehicleName} onChange={set("vehicleName")} placeholder="e.g. Bajaj Pulsar 150" /></Field>
-            <Field label="Engine Number"><Input value={form.engineNumber} onChange={set("engineNumber")} placeholder="Engine number" /></Field>
-            <Field label="Chassis Number"><Input value={form.chassisNumber} onChange={set("chassisNumber")} placeholder="Chassis number" /></Field>
-          </div>
-          <hr style={S.divider} />
-          {/* Finance Info */}
-          <p style={S.sectionTitle}>💰 Finance Details</p>
-          <div style={S.grid3}>
-            <Field label="Loan Amount (₹)"><Input value={form.loanAmount} onChange={set("loanAmount")} placeholder="0" type="number" /></Field>
-            <Field label="Interest Rate (% p.a.)"><Input value={form.interestRate} onChange={set("interestRate")} placeholder="18" type="number" /></Field>
-            <Field label="EMI Amount (₹)"><Input value={form.emiAmount} onChange={set("emiAmount")} placeholder="0" type="number" /></Field>
-            <Field label="Loan Start Date"><Input value={form.loanStartDate} onChange={set("loanStartDate")} type="date" /></Field>
-            <Field label="Next Due Date"><Input value={form.nextDueDate} onChange={set("nextDueDate")} type="date" /></Field>
-            <Field label="Late Charge / Day (₹)"><Input value={form.lateChargePerDay} onChange={set("lateChargePerDay")} placeholder="50" type="number" /></Field>
-          </div>
-          <hr style={S.divider} />
-          {/* Guarantor */}
-          <p style={S.sectionTitle}>🤝 Guarantor Details</p>
-          <div style={S.grid3}>
-            <Field label="Guarantor Name"><Input value={form.guarantorName} onChange={set("guarantorName")} placeholder="Guarantor full name" /></Field>
-            <Field label="Mobile Number"><Input value={form.guarantorMobile} onChange={set("guarantorMobile")} placeholder="10-digit mobile" /></Field>
-            <Field label="Relation"><Input value={form.guarantorRelation} onChange={set("guarantorRelation")} placeholder="e.g. Brother" /></Field>
-            <Field label="Address" span="3"><textarea style={{ ...S.input, height: 50, resize: "vertical" }} value={form.guarantorAddress} onChange={set("guarantorAddress")} placeholder="Guarantor address" /></Field>
-          </div>
-          <div style={{ display: "flex", gap: 12, justifyContent: "flex-end", marginTop: 24 }}>
-            <button style={S.btn("ghost")} onClick={onClose}>Cancel</button>
-            <button style={S.btn("primary")} onClick={handleSave}>💾 Save Customer File</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// ── Payment Modal ─────────────────────────────────────────────────────────────
-const PaymentModal = ({ customer, onSave, onClose, staffName }) => {
-  const lateDays = calcLateDays(customer.nextDueDate);
-  const lateCharge = lateDays * Number(customer.lateChargePerDay || 0);
-  const totalDue = Number(customer.emiAmount || 0) + lateCharge;
-
-  const [amount, setAmount] = useState(String(totalDue));
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [collector, setCollector] = useState(staffName || "");
-  const [mode, setMode] = useState("Cash");
-  const [remarks, setRemarks] = useState("");
-
-  const handleSave = () => {
-    if (!amount || !date) { alert("Amount and date are required."); return; }
-    const payment = {
-      id: genId(), amount: Number(amount), date, collector, mode, remarks,
-      lateDays, lateCharge, emiAmount: Number(customer.emiAmount || 0),
-      createdAt: new Date().toISOString(),
-    };
-    onSave(payment);
+  const save = () => {
+    if(!f.hpNumber||!f.customerName||!f.mobile){alert("HP No, Customer Name & Mobile required.");return;}
+    onSave({...f,id:f.id||gid(),updatedAt:new Date().toISOString()});
   };
-
   return (
-    <div style={S.modal} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={{ ...S.modalBox, maxWidth: 520 }}>
-        <div style={S.modalHeader}>
-          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>Record Payment</h2>
-          <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 22, cursor: "pointer", color: "#6B7280" }}>✕</button>
-        </div>
-        <div style={S.modalBody}>
-          {/* Customer Summary */}
-          <div style={{ background: "#F9FAFB", borderRadius: 10, padding: "14px 18px", marginBottom: 20 }}>
-            <p style={{ margin: 0, fontWeight: 700, color: "#111827" }}>{customer.customerName} <span style={{ fontWeight: 400, color: "#6B7280", fontSize: 13 }}>| {customer.loanNumber}</span></p>
-            <p style={{ margin: "4px 0 0", fontSize: 12, color: "#6B7280" }}>{customer.vehicleNumber} — {customer.vehicleName}</p>
-            <div style={{ display: "flex", gap: 20, marginTop: 12 }}>
-              <div><p style={{ ...S.statLabel, marginBottom: 2 }}>EMI Due</p><p style={{ margin: 0, fontWeight: 700, color: "#111827" }}>{formatCurrency(customer.emiAmount)}</p></div>
-              <div><p style={{ ...S.statLabel, marginBottom: 2 }}>Late Days</p><p style={{ margin: 0, fontWeight: 700, color: lateDays > 0 ? "#DC2626" : "#059669" }}>{lateDays}</p></div>
-              <div><p style={{ ...S.statLabel, marginBottom: 2 }}>Late Charge</p><p style={{ margin: 0, fontWeight: 700, color: "#DC2626" }}>{formatCurrency(lateCharge)}</p></div>
-              <div><p style={{ ...S.statLabel, marginBottom: 2 }}>Total Due</p><p style={{ margin: 0, fontWeight: 700, color: "#F59E0B", fontSize: 16 }}>{formatCurrency(totalDue)}</p></div>
-            </div>
-          </div>
-          <div style={S.grid2}>
-            <Field label="Amount Collected (₹) *"><Input value={amount} onChange={e => setAmount(e.target.value)} type="number" /></Field>
-            <Field label="Collection Date *"><Input value={date} onChange={e => setDate(e.target.value)} type="date" /></Field>
-            <Field label="Pay Mode">
-              <Select value={mode} onChange={e => setMode(e.target.value)} options={["Cash", "Cheque", "UPI", "NEFT", "RTGS"]} />
-            </Field>
-            <Field label="Collector Name"><Input value={collector} onChange={e => setCollector(e.target.value)} placeholder="Staff name" /></Field>
-            <Field label="Remarks" span="2"><Input value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="Optional remarks" /></Field>
-          </div>
-          <div style={{ display: "flex", gap: 12, justifyContent: "flex-end", marginTop: 20 }}>
-            <button style={S.btn("ghost")} onClick={onClose}>Cancel</button>
-            <button style={S.btn("success")} onClick={handleSave}>✅ Save Payment</button>
-          </div>
-        </div>
+    <Mo title={(cust?"Edit":"New Customer")+" — HP Entry"} sub={f.hpNumber} onClose={onClose} width={880}
+      footer={<><Bt c="Cancel" on={onClose} v="outline"/><Bt c="💾 Save Customer File" on={save}/></>}>
+      <SB t="Loan Identification" icon="🔑"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="HP Number *"><I v={f.hpNumber} on={s("hpNumber")} ph="A001"/></Fd>
+        <Fd label="Loan Number"><I v={f.loanNumber} on={s("loanNumber")} ph="L001"/></Fd>
+        <Fd label="Financial Year"><Sl v={f.financialYear} on={s("financialYear")} opts={FY}/></Fd>
+        <Fd label="Status"><Sl v={f.status} on={s("status")} opts={["active","closed","defaulted","seized"]}/></Fd>
       </div>
-    </div>
+      <SB t="Customer Details" icon="👤"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Customer Name *"><I v={f.customerName} on={s("customerName")} ph="Full name"/></Fd>
+        <Fd label="Father / Husband Name"><I v={f.fatherName} on={s("fatherName")} ph="Name"/></Fd>
+        <Fd label="Mobile Number *"><I v={f.mobile} on={s("mobile")} ph="10-digit"/></Fd>
+        <Fd label="Alternate Number"><I v={f.altMobile} on={s("altMobile")} ph="Alt. mobile"/></Fd>
+        <Fd label="Area"><I v={f.area} on={s("area")} ph="Area"/></Fd>
+        <Fd label="City"><I v={f.city} on={s("city")} ph="City"/></Fd>
+        <Fd label="Aadhaar Number"><I v={f.aadhaar} on={s("aadhaar")} ph="12-digit Aadhaar"/></Fd>
+        <Fd label="PAN Number"><I v={f.pan} on={s("pan")} ph="ABCDE1234F"/></Fd>
+        <Fd label="Address" span="3"><I v={f.address} on={s("address")} ph="Full address" rows={2}/></Fd>
+      </div>
+      <div style={{display:"flex",gap:18,marginTop:9,flexWrap:"wrap"}}>
+        <Ck k="aadhaarV" label="✅ Aadhaar"/><Ck k="panV" label="✅ PAN"/>
+        <Ck k="rcV" label="✅ RC Book"/><Ck k="addrV" label="✅ Address Proof"/><Ck k="insV" label="✅ Insurance"/>
+      </div>
+      <SB t="Vehicle Details" icon="🚗"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Registration Number"><I v={f.regNumber} on={s("regNumber")} ph="TN 39 XX 0000"/></Fd>
+        <Fd label="Vehicle Type"><Sl v={f.vehicleType} on={s("vehicleType")} opts={["—",...VEH_TYPES]}/></Fd>
+        <Fd label="Vehicle Model"><I v={f.vehicleModel} on={s("vehicleModel")} ph="e.g. Bajaj Pulsar 150"/></Fd>
+        <Fd label="Company"><I v={f.company} on={s("company")} ph="e.g. Bajaj"/></Fd>
+        <Fd label="Engine Number"><I v={f.engineNumber} on={s("engineNumber")} ph="Engine No."/></Fd>
+        <Fd label="Chassis Number"><I v={f.chassisNumber} on={s("chassisNumber")} ph="Chassis No."/></Fd>
+      </div>
+      <SB t="Finance / Loan Details" icon="💰"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Loan Date"><I v={f.loanDate} on={s("loanDate")} type="date"/></Fd>
+        <Fd label="Loan Amount (₹)"><I v={f.loanAmount} on={s("loanAmount")} type="number" ph="0"/></Fd>
+        <Fd label="EMI Amount (₹)"><I v={f.emiAmount} on={s("emiAmount")} type="number" ph="0"/></Fd>
+        <Fd label="Interest (% p.a.)"><I v={f.interest} on={s("interest")} type="number" ph="18"/></Fd>
+        <Fd label="Next Due Date"><I v={f.nextDueDate} on={s("nextDueDate")} type="date"/></Fd>
+        <Fd label="Installments"><I v={f.installments} on={s("installments")} type="number" ph="12"/></Fd>
+        <Fd label="Late Charge/Day (₹)"><I v={f.latePerDay} on={s("latePerDay")} type="number" ph="2"/></Fd>
+        <Fd label="Ins. Expiry Date"><I v={f.insExpiryDate} on={s("insExpiryDate")} type="date"/></Fd>
+      </div>
+      <SB t="Guarantor Details" icon="🤝"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Guarantor Name"><I v={f.guarantorName} on={s("guarantorName")} ph="Full name"/></Fd>
+        <Fd label="Mobile"><I v={f.guarantorMobile} on={s("guarantorMobile")} ph="Mobile"/></Fd>
+        <Fd label="Relation"><Sl v={f.guarantorRelation} on={s("guarantorRelation")} opts={["—",...RELATIONS]}/></Fd>
+        <Fd label="Address"><I v={f.guarantorAddress} on={s("guarantorAddress")} ph="Address"/></Fd>
+      </div>
+    </Mo>
   );
 };
 
-// ── Receipt Modal ─────────────────────────────────────────────────────────────
-const ReceiptModal = ({ customer, payment, onClose }) => {
-  const rcptNo = `PF-${customer.loanNumber}-${payment.id.slice(-4).toUpperCase()}`;
-  return (
-    <div style={S.modal} onClick={e => e.target === e.currentTarget && onClose()}>
-      <div style={{ ...S.modalBox, maxWidth: 480 }}>
-        <div style={S.modalHeader}>
-          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Payment Receipt</h2>
-          <div style={{ display: "flex", gap: 10 }}>
-            <button style={S.btn("primary")} onClick={() => window.print()}>🖨️ Print</button>
-            <button onClick={onClose} style={{ border: "none", background: "none", fontSize: 22, cursor: "pointer", color: "#6B7280" }}>✕</button>
-          </div>
-        </div>
-        <div style={S.modalBody}>
-          <div style={S.receiptBox}>
-            <div style={{ textAlign: "center", marginBottom: 20 }}>
-              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0B1628" }}>ProjectFree Finance</h3>
-              <p style={{ margin: "2px 0 0", fontSize: 12, color: "#6B7280" }}>Payment Receipt — #{rcptNo}</p>
-            </div>
-            <hr style={{ border: "none", borderTop: "1px dashed #D1D5DB", margin: "12px 0" }} />
-            {[
-              ["Customer", customer.customerName],
-              ["Loan Number", customer.loanNumber],
-              ["Vehicle", `${customer.vehicleNumber} — ${customer.vehicleName}`],
-              ["Payment Date", formatDate(payment.date)],
-              ["Pay Mode", payment.mode],
-              ["Collected By", payment.collector],
-              ["EMI Amount", formatCurrency(payment.emiAmount)],
-              ["Late Days", payment.lateDays],
-              ["Late Charge", formatCurrency(payment.lateCharge)],
-              ["Remarks", payment.remarks || "—"],
-            ].map(([k, v]) => (
-              <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "5px 0", borderBottom: "1px solid #F3F4F6" }}>
-                <span style={{ color: "#6B7280" }}>{k}</span>
-                <span style={{ fontWeight: 500, color: "#111827" }}>{v}</span>
-              </div>
-            ))}
-            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, padding: "10px 0", borderTop: "2px solid #111827" }}>
-              <span style={{ fontWeight: 700, fontSize: 15 }}>Total Collected</span>
-              <span style={{ fontWeight: 700, fontSize: 18, color: "#059669" }}>{formatCurrency(payment.amount)}</span>
-            </div>
-          </div>
-          <p style={{ fontSize: 11, color: "#9CA3AF", textAlign: "center", marginTop: 12 }}>Thank you for your payment. Please retain this receipt.</p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// ── Dashboard ─────────────────────────────────────────────────────────────────
-const Dashboard = ({ customers }) => {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-
-  const stats = useMemo(() => {
-    const active = customers.filter(c => c.status === "active");
-    const totalLoanAmt = customers.reduce((s, c) => s + Number(c.loanAmount || 0), 0);
-    const allPayments = customers.flatMap(c => (c.payments || []).map(p => ({ ...p, customer: c })));
-    const totalCollected = allPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
-
-    const overdueList = active.filter(c => c.nextDueDate && new Date(c.nextDueDate) < today);
-    const totalPending = overdueList.reduce((s, c) => {
-      const ld = calcLateDays(c.nextDueDate);
-      return s + Number(c.emiAmount || 0) + ld * Number(c.lateChargePerDay || 0);
-    }, 0);
-
-    const todayStr = today.toISOString().slice(0, 10);
-    const todayCollected = allPayments.filter(p => p.date === todayStr).reduce((s, p) => s + Number(p.amount || 0), 0);
-
-    const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-    const monthCollected = allPayments.filter(p => p.date && p.date.startsWith(thisMonth)).reduce((s, p) => s + Number(p.amount || 0), 0);
-
-    return { active: active.length, total: customers.length, totalLoanAmt, totalCollected, totalPending, overdueCount: overdueList.length, todayCollected, monthCollected };
-  }, [customers]);
-
-  const recentPayments = useMemo(() => {
-    return customers.flatMap(c => (c.payments || []).map(p => ({ ...p, customer: c })))
-      .sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 8);
-  }, [customers]);
-
-  const overdueCustomers = useMemo(() =>
-    customers.filter(c => c.status === "active" && c.nextDueDate && new Date(c.nextDueDate) < today)
-      .slice(0, 8),
-    [customers]);
-
+/* ═══════════════════════════════════════════════════════════════
+   HP LEDGER LIST
+═══════════════════════════════════════════════════════════════ */
+const HpLedger = ({customers,onAdd,onEdit,onDel,onReceipt,onDues,settings}) => {
+  const [q,setQ]=useState(""),[fy,setFy]=useState("all"),[st,setSt]=useState("all");
+  const rows = useMemo(()=>customers.filter(c=>{
+    const sq=q.toLowerCase();
+    return(!sq||[c.customerName,c.hpNumber,c.loanNumber,c.mobile,c.regNumber,c.vehicleModel,c.guarantorName,c.area].some(v=>v?.toLowerCase().includes(sq)))
+      &&(fy==="all"||c.financialYear===fy)&&(st==="all"||c.status===st);
+  }),[customers,q,fy,st]);
+  const nextHp = useMemo(()=>{
+    const nums=customers.map(c=>parseInt((c.hpNumber||"").replace(/\D/g,""))||0);
+    return(settings?.company?.hpPrefix||"A")+String((nums.length?Math.max(...nums):0)+1).padStart(3,"0");
+  },[customers,settings]);
   return (
     <div>
-      <div style={S.statGrid}>
-        {[
-          { label: "Active Loans", value: stats.active, sub: `${stats.total} total loans`, color: "#3B82F6" },
-          { label: "Total Portfolio", value: formatCurrency(stats.totalLoanAmt), sub: "Loan disbursed", color: "#8B5CF6" },
-          { label: "Total Collected", value: formatCurrency(stats.totalCollected), sub: "All time", color: "#10B981" },
-          { label: "Overdue Accounts", value: stats.overdueCount, sub: formatCurrency(stats.totalPending) + " pending", color: "#EF4444" },
-        ].map(s => (
-          <div key={s.label} style={S.statCard(s.color)}>
-            <p style={S.statLabel}>{s.label}</p>
-            <p style={S.statValue}>{s.value}</p>
-            <p style={S.statSub}>{s.sub}</p>
-          </div>
-        ))}
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:11}}>
+        <span style={{fontSize:12,color:C.txMt}}>{rows.length} / {customers.length} records</span>
+        <Bt c="+ New HP Entry" on={()=>onAdd(nextHp)}/>
       </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
-        {[
-          { label: "Today's Collection", value: formatCurrency(stats.todayCollected), color: "#F59E0B" },
-          { label: "This Month Collection", value: formatCurrency(stats.monthCollected), color: "#06B6D4" },
-        ].map(s => (
-          <div key={s.label} style={{ background: "#fff", borderRadius: 12, border: "1px solid #E5E7EB", padding: "16px 20px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <p style={{ ...S.statLabel, margin: 0 }}>{s.label}</p>
-            <p style={{ margin: 0, fontSize: 22, fontWeight: 700, color: s.color }}>{s.value}</p>
-          </div>
-        ))}
+      <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"11px 15px",marginBottom:11}}>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+          <I v={q} on={e=>setQ(e.target.value)} ph="🔍  Name, HP No, Mobile, Reg No, Vehicle, Area..." sx={{width:340}}/>
+          <Sl v={fy} on={e=>setFy(e.target.value)} opts={[{value:"all",label:"All Years"},...FY.map(y=>({value:y,label:y}))]} sx={{width:130}}/>
+          <Sl v={st} on={e=>setSt(e.target.value)} opts={[{value:"all",label:"All Status"},{value:"active",label:"Active"},{value:"closed",label:"Closed"},{value:"defaulted",label:"Defaulted"},{value:"seized",label:"Seized"}]} sx={{width:120}}/>
+        </div>
       </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-        <div style={S.card}>
-          <p style={{ ...S.sectionTitle, marginBottom: 16 }}>🔴 Overdue Accounts</p>
-          {overdueCustomers.length === 0
-            ? <p style={{ color: "#6B7280", fontSize: 13 }}>No overdue accounts. 🎉</p>
-            : overdueCustomers.map(c => {
-              const ld = calcLateDays(c.nextDueDate);
-              const lc = ld * Number(c.lateChargePerDay || 0);
-              return (
-                <div key={c.id} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderBottom: "1px solid #F3F4F6" }}>
-                  <div>
-                    <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: "#111827" }}>{c.customerName}</p>
-                    <p style={{ margin: "2px 0 0", fontSize: 11, color: "#9CA3AF" }}>{c.loanNumber} · {c.vehicleNumber}</p>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <span style={S.badge("red")}>{ld} days late</span>
-                    <p style={{ margin: "4px 0 0", fontSize: 12, fontWeight: 600, color: "#DC2626" }}>{formatCurrency(Number(c.emiAmount || 0) + lc)}</p>
-                  </div>
-                </div>
-              );
+      <TW>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+          <thead><tr>
+            {[["HP No"],["Customer"],["Mobile"],["Reg No / Vehicle"],["Loan Amt","r"],["EMI","r"],["Due Date"],["Late","ct"],["Status","ct"],["Actions"]].map(([h,align])=>(
+              <TH key={h} c={h} r={align==="r"} ct={align==="ct"}/>
+            ))}
+          </tr></thead>
+          <tbody>
+            {!rows.length&&<tr><td colSpan={10} style={{textAlign:"center",padding:36,color:C.txMt}}>No records found.</td></tr>}
+            {rows.map((c,i)=>{
+              const ld=ldays(c.nextDueDate);
+              return <tr key={c.id} className="tr" style={{background:i%2?C.str:C.white}}>
+                <TD c={<span style={{fontWeight:800,color:C.amber,fontFamily:"'IBM Plex Mono',monospace"}}>{c.hpNumber}</span>}/>
+                <TD c={<><p style={{margin:0,fontWeight:700}}>{c.customerName}</p><p style={{margin:0,fontSize:10,color:C.txMt}}>{c.fatherName}</p></>}/>
+                <TD c={c.mobile} mn/>
+                <TD c={<><p style={{margin:0,fontWeight:600}}>{c.regNumber||"—"}</p><p style={{margin:0,fontSize:10,color:C.txMt}}>{c.vehicleModel}</p></>}/>
+                <TD c={fmtN(c.loanAmount)} r bold mn/>
+                <TD c={fmtN(c.emiAmount)} r mn/>
+                <TD c={<span style={{color:ld>0?C.red:C.tx}}>{fmtD(c.nextDueDate)}</span>}/>
+                <TD c={ld>0?<Bdg c={`${ld}d`} color="red"/>:<Bdg c="OK" color="green"/>} ct/>
+                <TD c={<Bdg c={c.status} color={c.status==="active"?"green":c.status==="closed"?"":"red"}/>} ct/>
+                <TD c={<div style={{display:"flex",gap:4}}>
+                  <Bt c="Receipt" on={()=>onReceipt(c)} v="primary" sm/>
+                  <Bt c="Dues" on={()=>onDues(c)} v="info" sm/>
+                  <Bt c="✏" on={()=>onEdit(c)} v="secondary" sm/>
+                  <Bt c="🗑" on={()=>{if(window.confirm("Delete?"))onDel(c.id);}} v="danger" sm/>
+                </div>}/>
+              </tr>;
             })}
-        </div>
-        <div style={S.card}>
-          <p style={{ ...S.sectionTitle, marginBottom: 16 }}>💳 Recent Payments</p>
-          {recentPayments.length === 0
-            ? <p style={{ color: "#6B7280", fontSize: 13 }}>No payments recorded yet.</p>
-            : recentPayments.map(p => (
-              <div key={p.id} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderBottom: "1px solid #F3F4F6" }}>
-                <div>
-                  <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: "#111827" }}>{p.customer.customerName}</p>
-                  <p style={{ margin: "2px 0 0", fontSize: 11, color: "#9CA3AF" }}>{formatDate(p.date)} · {p.mode}</p>
-                </div>
-                <span style={{ fontWeight: 700, color: "#059669", fontSize: 14 }}>{formatCurrency(p.amount)}</span>
-              </div>
-            ))}
-        </div>
-      </div>
+          </tbody>
+        </table>
+      </TW>
     </div>
   );
 };
 
-// ── Customers List ────────────────────────────────────────────────────────────
-const CustomersPage = ({ customers, onAdd, onEdit, onDelete, onBill }) => {
-  const [search, setSearch] = useState("");
-  const [filterYear, setFilterYear] = useState("all");
-  const [filterStatus, setFilterStatus] = useState("all");
-
-  const filtered = useMemo(() => customers.filter(c => {
-    const q = search.toLowerCase();
-    const matchQ = !q || c.customerName?.toLowerCase().includes(q) || c.loanNumber?.toLowerCase().includes(q)
-      || c.mobile?.includes(q) || c.vehicleNumber?.toLowerCase().includes(q) || c.vehicleName?.toLowerCase().includes(q);
-    const matchY = filterYear === "all" || c.financialYear === filterYear;
-    const matchS = filterStatus === "all" || c.status === filterStatus;
-    return matchQ && matchY && matchS;
-  }), [customers, search, filterYear, filterStatus]);
-
+/* ═══════════════════════════════════════════════════════════════
+   DUE SCHEDULE MODAL
+═══════════════════════════════════════════════════════════════ */
+const DueSched = ({cust,onClose}) => {
+  const paid=(cust.payments||[]).length;
+  const total=Number(cust.installments||12);
+  const rows=Array.from({length:total},(_,i)=>{
+    const dueDate=addM(cust.nextDueDate||cust.loanDate,i);
+    const isPaid=i<paid;const isOver=!isPaid&&dueDate&&new Date(dueDate)<new Date();
+    const ld=isOver?ldays(dueDate):0;
+    const lf=ld*Number(cust.latePerDay||0);
+    return {dueNo:i+1,dueDate,emi:Number(cust.emiAmount||0),isPaid,isOver,ld,lf};
+  });
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <p style={{ margin: 0, fontSize: 14, color: "#6B7280" }}>{filtered.length} record{filtered.length !== 1 ? "s" : ""} found</p>
-        <button style={S.btn("primary")} onClick={onAdd}>+ Add Customer File</button>
+    <Mo title={`EMI Schedule — ${cust.customerName}`} sub={`${cust.hpNumber} · ${cust.regNumber||"—"}`} onClose={onClose} width={820}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:13}}>
+        <SC label="Total EMIs" value={total} color={C.blue}/>
+        <SC label="Paid" value={paid} color={C.green}/>
+        <SC label="Pending" value={Math.max(0,total-paid)} color={C.amber}/>
+        <SC label="Overdue Count" value={rows.filter(r=>r.isOver).length} color={C.red}/>
       </div>
-      <div style={{ ...S.card, padding: "14px 20px" }}>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <input style={{ ...S.input, width: 280 }} value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍  Search by name, loan no, mobile, vehicle..." />
-          <Select value={filterYear} onChange={e => setFilterYear(e.target.value)} options={[{ value: "all", label: "All Years" }, ...FINANCIAL_YEARS.map(y => ({ value: y, label: y }))]} />
-          <Select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} options={[{ value: "all", label: "All Status" }, { value: "active", label: "Active" }, { value: "closed", label: "Closed" }, { value: "defaulted", label: "Defaulted" }]} />
-        </div>
-      </div>
-      <div style={{ ...S.card, padding: 0, overflow: "hidden" }}>
-        <div style={{ overflowX: "auto" }}>
-          <table style={S.table}>
-            <thead>
-              <tr>
-                {["Loan No.", "Customer", "Mobile", "Vehicle", "Loan Amt", "EMI", "Due Date", "Late", "Status", "Actions"].map(h => (
-                  <th key={h} style={S.th}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 && (
-                <tr><td colSpan={10} style={{ ...S.td, textAlign: "center", padding: 40, color: "#9CA3AF" }}>No customers found. Add your first customer.</td></tr>
-              )}
-              {filtered.map(c => {
-                const ld = calcLateDays(c.nextDueDate);
-                return (
-                  <tr key={c.id} style={{ transition: "background 0.1s" }}>
-                    <td style={S.td}><span style={{ fontWeight: 700, color: "#F59E0B" }}>{c.loanNumber}</span></td>
-                    <td style={S.td}>
-                      <p style={{ margin: 0, fontWeight: 600, color: "#111827" }}>{c.customerName}</p>
-                      <p style={{ margin: 0, fontSize: 11, color: "#9CA3AF" }}>{c.fatherName}</p>
-                    </td>
-                    <td style={S.td}>{c.mobile}</td>
-                    <td style={S.td}>
-                      <p style={{ margin: 0, fontWeight: 600 }}>{c.vehicleNumber}</p>
-                      <p style={{ margin: 0, fontSize: 11, color: "#9CA3AF" }}>{c.vehicleName}</p>
-                    </td>
-                    <td style={S.td}>{formatCurrency(c.loanAmount)}</td>
-                    <td style={S.td}>{formatCurrency(c.emiAmount)}</td>
-                    <td style={S.td}><span style={{ color: ld > 0 ? "#DC2626" : "#374151" }}>{formatDate(c.nextDueDate)}</span></td>
-                    <td style={S.td}>{ld > 0 ? <span style={S.badge("red")}>{ld}d</span> : <span style={S.badge("green")}>On time</span>}</td>
-                    <td style={S.td}>
-                      <span style={S.badge(c.status === "active" ? "green" : c.status === "defaulted" ? "red" : "")}>
-                        {c.status}
-                      </span>
-                    </td>
-                    <td style={S.td}>
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <button style={S.btnSm("success")} onClick={() => onBill(c)}>💳 Bill</button>
-                        <button style={S.btnSm()} onClick={() => onEdit(c)}>✏️</button>
-                        <button style={S.btnSm("danger")} onClick={() => { if (window.confirm("Delete this customer?")) onDelete(c.id); }}>🗑</button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+      <TW>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+          <thead><tr>
+            {[["Due No"],["Due Date"],["EMI Amt","r"],["Received","r"],["Def Days","ct"],["Late Fine","r"],["Status","ct"]].map(([h,align])=>(
+              <TH key={h} c={h} r={align==="r"} ct={align==="ct"}/>
+            ))}
+          </tr></thead>
+          <tbody>{rows.map((r,i)=><tr key={r.dueNo} className="tr" style={{background:i%2?C.str:C.white}}>
+            <TD c={r.dueNo} mn bold/>
+            <TD c={<span style={{color:r.isOver?C.red:r.isPaid?C.green:C.tx}}>{fmtD(r.dueDate)}</span>}/>
+            <TD c={fmtN(r.emi)} r mn/>
+            <TD c={r.isPaid?<span style={{color:C.green}}>{fmtN(r.emi)}</span>:"—"} r mn/>
+            <TD c={r.ld>0?<Bdg c={`${r.ld}d`} color="red"/>:"—"} ct/>
+            <TD c={r.lf>0?<span style={{color:C.red}}>{fmtN(r.lf)}</span>:"—"} r mn/>
+            <TD c={<Bdg c={r.isPaid?"Paid":r.isOver?"Overdue":"Pending"} color={r.isPaid?"green":r.isOver?"red":"amber"}/>} ct/>
+          </tr>)}</tbody>
+        </table>
+      </TW>
+    </Mo>
   );
 };
 
-// ── Billing Page ──────────────────────────────────────────────────────────────
-const BillingPage = ({ customers, onUpdateCustomer, currentUser }) => {
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState(null);
-  const [showPayModal, setShowPayModal] = useState(false);
-  const [showReceipt, setShowReceipt] = useState(null);
+/* ═══════════════════════════════════════════════════════════════
+   HP RECEIPT CREATION  ← pixel-perfect match to screenshots
+═══════════════════════════════════════════════════════════════ */
+const HpReceipt = ({customers,onUpdate,settings,addLog,user,initCust}) => {
+  const [hp,setHp]=useState(initCust?.hpNumber||"");
+  const [sel,setSel]=useState(initCust||null);
+  const [sRes,setSRes]=useState([]);
+  const [dues,setDues]=useState("");const[def,setDef]=useState("");
+  const [hl,setHl]=useState("0");const[al,setAl]=useState("0");
+  const [total,setTotal]=useState("");const[mode,setMode]=useState("Cash");
+  const [rcDate,setRcDate]=useState(tod());const[coll,setColl]=useState(user.name);
+  const [rem,setRem]=useState("");const[visr,setVisr]=useState("");const[prom,setProm]=useState("");
+  const [print,setPrint]=useState(null);
 
-  const results = useMemo(() => {
-    const q = search.toLowerCase();
-    if (!q) return [];
-    return customers.filter(c =>
-      c.customerName?.toLowerCase().includes(q) || c.loanNumber?.toLowerCase().includes(q)
-      || c.mobile?.includes(q) || c.vehicleNumber?.toLowerCase().includes(q)
-    ).slice(0, 10);
-  }, [customers, search]);
+  useEffect(()=>{
+    if(!hp){setSRes([]);return;}
+    const q=hp.toLowerCase();
+    setSRes(customers.filter(c=>[c.hpNumber,c.regNumber,c.customerName,c.mobile,c.loanNumber].some(v=>v?.toLowerCase().includes(q))).slice(0,8));
+  },[hp,customers]);
 
-  const handlePayment = (payment) => {
-    const updated = { ...selected, payments: [...(selected.payments || []), payment] };
-    onUpdateCustomer(updated);
-    setSelected(updated);
-    setShowPayModal(false);
-    setShowReceipt(payment);
+  const pick = c => {
+    setSel(c);setHp("");setSRes([]);
+    const ld=ldays(c.nextDueDate);
+    const lc=ld*Number(c.latePerDay||0);
+    setDues(String(Number(c.emiAmount||0)));
+    setDef(lc>0?String(lc):"0");
+    setHl("0");setAl("0");setTotal(String(Number(c.emiAmount||0)+lc));
+    setRem("");setVisr("");setProm("");
   };
 
-  const ld = selected ? calcLateDays(selected.nextDueDate) : 0;
-  const lc = selected ? ld * Number(selected.lateChargePerDay || 0) : 0;
-  const totalDue = selected ? Number(selected.emiAmount || 0) + lc : 0;
-  const totalPaid = selected ? (selected.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0) : 0;
+  useEffect(()=>{
+    setTotal(String(Number(dues||0)+Number(def||0)+Number(hl||0)+Number(al||0)));
+  },[dues,def,hl,al]);
 
-  return (
-    <div>
-      <div style={S.card}>
-        <p style={S.sectionTitle}>Search Customer</p>
-        <input style={{ ...S.input, width: 400 }} value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍  Loan number, name, mobile, vehicle..." autoFocus />
-        {results.length > 0 && (
-          <div style={{ marginTop: 12, border: "1px solid #E5E7EB", borderRadius: 10, overflow: "hidden" }}>
-            {results.map(c => (
-              <div key={c.id} onClick={() => { setSelected(c); setSearch(""); }}
-                style={{ padding: "12px 16px", cursor: "pointer", borderBottom: "1px solid #F3F4F6", display: "flex", justifyContent: "space-between", alignItems: "center" }}
-                onMouseEnter={e => e.currentTarget.style.background = "#F9FAFB"}
-                onMouseLeave={e => e.currentTarget.style.background = "#fff"}>
-                <div>
-                  <p style={{ margin: 0, fontWeight: 600, color: "#111827" }}>{c.customerName} <span style={{ color: "#F59E0B", fontSize: 13 }}>#{c.loanNumber}</span></p>
-                  <p style={{ margin: 0, fontSize: 12, color: "#9CA3AF" }}>{c.mobile} · {c.vehicleNumber} — {c.vehicleName}</p>
-                </div>
-                <span style={S.badge(c.status === "active" ? "green" : "red")}>{c.status}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+  const ld = sel?ldays(sel.nextDueDate):0;
+  const totPaid = sel?(sel.payments||[]).reduce((s,p)=>s+Number(p.amount||0),0):0;
 
-      {selected && (
-        <>
-          <div style={S.card}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>{selected.customerName}</h2>
-                <p style={{ margin: "4px 0 0", color: "#6B7280", fontSize: 14 }}>{selected.loanNumber} · {selected.mobile} · {selected.vehicleNumber} — {selected.vehicleName}</p>
-                <p style={{ margin: "2px 0 0", color: "#9CA3AF", fontSize: 13 }}>{selected.address}</p>
-              </div>
-              <button style={S.btn("primary")} onClick={() => setShowPayModal(true)}>💳 Record Payment</button>
-            </div>
-            <hr style={S.divider} />
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 16 }}>
-              {[
-                { label: "Loan Amount", val: formatCurrency(selected.loanAmount), color: "#3B82F6" },
-                { label: "EMI Amount", val: formatCurrency(selected.emiAmount), color: "#8B5CF6" },
-                { label: "Total Collected", val: formatCurrency(totalPaid), color: "#10B981" },
-                { label: "Current Due", val: formatCurrency(totalDue), color: "#F59E0B" },
-                { label: "Late Charge", val: formatCurrency(lc), color: ld > 0 ? "#EF4444" : "#6B7280" },
-              ].map(s => (
-                <div key={s.label} style={S.statCard(s.color)}>
-                  <p style={S.statLabel}>{s.label}</p>
-                  <p style={{ ...S.statValue, fontSize: 18, color: s.color }}>{s.val}</p>
-                  {s.label === "Current Due" && ld > 0 && <p style={S.statSub}>{ld} days overdue</p>}
-                </div>
-              ))}
-            </div>
-          </div>
+  const rcptNo = useMemo(()=>{
+    const pre=settings?.receiptPrefix||"RCP";
+    const cnt=customers.flatMap(c=>c.payments||[]).length;
+    return`${pre}-${String(Number(settings?.nextRcptNo||178)+cnt).padStart(4,"0")}`;
+  },[customers,settings]);
 
-          <div style={S.card}>
-            <p style={{ ...S.sectionTitle, marginBottom: 16 }}>Payment History</p>
-            {(!selected.payments || selected.payments.length === 0)
-              ? <p style={{ color: "#9CA3AF", fontSize: 14 }}>No payments recorded for this customer.</p>
-              : (
-                <table style={S.table}>
-                  <thead><tr>{["#", "Date", "Amount", "Mode", "EMI", "Late Days", "Late Charge", "Collector", "Remarks", "Receipt"].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
-                  <tbody>
-                    {[...selected.payments].reverse().map((p, i) => (
-                      <tr key={p.id}>
-                        <td style={S.td}>{selected.payments.length - i}</td>
-                        <td style={S.td}>{formatDate(p.date)}</td>
-                        <td style={{ ...S.td, fontWeight: 700, color: "#059669" }}>{formatCurrency(p.amount)}</td>
-                        <td style={S.td}><span style={S.badge("")}>{p.mode}</span></td>
-                        <td style={S.td}>{formatCurrency(p.emiAmount)}</td>
-                        <td style={S.td}>{p.lateDays > 0 ? <span style={S.badge("red")}>{p.lateDays}d</span> : <span style={S.badge("green")}>0</span>}</td>
-                        <td style={S.td}>{formatCurrency(p.lateCharge)}</td>
-                        <td style={S.td}>{p.collector}</td>
-                        <td style={S.td}>{p.remarks || "—"}</td>
-                        <td style={S.td}><button style={S.btnSm("primary")} onClick={() => setShowReceipt(p)}>🧾</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )
-            }
-          </div>
-        </>
-      )}
+  const save = () => {
+    if(!sel){alert("Select a customer.");return;}
+    if(!total||Number(total)<=0){alert("Enter valid amount.");return;}
+    const rcpt={id:gid(),rcptNo,date:rcDate,amount:Number(total),emiAmount:Number(dues||0),
+      defaultAmt:Number(def||0),handLoan:Number(hl||0),addLess:Number(al||0),
+      mode,collector:coll,remarks:rem,lateDays:ld,lateCharge:Number(def||0),
+      createdAt:new Date().toISOString()};
+    const upd={...sel,payments:[...(sel.payments||[]),rcpt],lastRcptDate:rcDate,
+      colVisit:rcDate,visitResult:visr||sel.visitResult,promiseDt:prom||sel.promiseDt};
+    onUpdate(upd);
+    addLog({action:"PAYMENT",entity:"Customer",entityId:sel.id,details:`${rcpt.rcptNo}: ${fmt(rcpt.amount)} — ${sel.customerName}`});
+    setPrint({c:upd,p:rcpt});setSel(null);setDues("");setDef("");setHl("0");setAl("0");setTotal("");
+  };
 
-      {showPayModal && <PaymentModal customer={selected} staffName={currentUser.name} onSave={handlePayment} onClose={() => setShowPayModal(false)} />}
-      {showReceipt && <ReceiptModal customer={selected} payment={showReceipt} onClose={() => setShowReceipt(null)} />}
+  const pendDues = sel?Array.from({length:Math.max(0,Number(sel.installments||12)-(sel.payments||[]).length)},(_,i)=>({
+    dueNo:(sel.payments||[]).length+i+1,
+    dueDate:addM(sel.nextDueDate||sel.loanDate,i),
+    due:Number(sel.emiAmount||0),
+  })).slice(0,6):[];
+
+  const IR = ({label,val,red,mn}) => (
+    <div style={{display:"flex",justifyContent:"space-between",padding:"3px 0",fontSize:11,borderBottom:"1px solid rgba(0,0,0,.08)"}}>
+      <span style={{color:"rgba(0,0,0,.5)"}}>{label}</span>
+      <span style={{fontWeight:700,color:red?C.red:C.tx,fontFamily:mn?"'IBM Plex Mono',monospace":"inherit"}}>{val}</span>
     </div>
   );
-};
-
-// ── Reports ───────────────────────────────────────────────────────────────────
-const ReportsPage = ({ customers }) => {
-  const [fy, setFy] = useState("2026-2027");
-
-  const fyCustomers = customers.filter(c => c.financialYear === fy);
-  const allPayments = customers.flatMap(c => (c.payments || []).map(p => ({ ...p, customer: c })));
-  const fyPayments = allPayments.filter(p => {
-    if (!p.date) return false;
-    const y = new Date(p.date).getFullYear();
-    const fy1 = parseInt(fy.split("-")[0]);
-    const d = new Date(p.date);
-    return (d.getFullYear() === fy1 && d.getMonth() >= 3) || (d.getFullYear() === fy1 + 1 && d.getMonth() < 3);
-  });
-
-  const totalLoan = fyCustomers.reduce((s, c) => s + Number(c.loanAmount || 0), 0);
-  const totalCollected = fyPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
-  const totalLateFees = fyPayments.reduce((s, p) => s + Number(p.lateCharge || 0), 0);
-  const estimatedInterest = totalLoan * (fyCustomers.length > 0 ? Number(fyCustomers[0].interestRate || 18) / 100 : 0.18);
-
-  const monthlyData = useMemo(() => {
-    const months = {};
-    fyPayments.forEach(p => {
-      const key = p.date ? p.date.slice(0, 7) : "unknown";
-      if (!months[key]) months[key] = 0;
-      months[key] += Number(p.amount || 0);
-    });
-    return Object.entries(months).sort((a, b) => a[0].localeCompare(b[0])).slice(-6);
-  }, [fyPayments]);
-
-  const maxMonth = Math.max(...monthlyData.map(m => m[1]), 1);
 
   return (
     <div>
-      <div style={{ display: "flex", gap: 12, marginBottom: 20, alignItems: "center" }}>
-        <label style={{ ...S.label, margin: 0 }}>Financial Year:</label>
-        <Select value={fy} onChange={e => setFy(e.target.value)} options={FINANCIAL_YEARS} />
-      </div>
-      <div style={S.statGrid}>
-        {[
-          { label: "Total Customers", value: fyCustomers.length, color: "#3B82F6" },
-          { label: "Portfolio Size", value: formatCurrency(totalLoan), color: "#8B5CF6" },
-          { label: "Total Collected", value: formatCurrency(totalCollected), color: "#10B981" },
-          { label: "Late Charges", value: formatCurrency(totalLateFees), color: "#EF4444" },
-        ].map(s => (
-          <div key={s.label} style={S.statCard(s.color)}>
-            <p style={S.statLabel}>{s.label}</p>
-            <p style={{ ...S.statValue, fontSize: 20 }}>{s.value}</p>
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-        <div style={S.card}>
-          <p style={S.sectionTitle}>Monthly Collection Trend</p>
-          {monthlyData.length === 0
-            ? <p style={{ color: "#9CA3AF", fontSize: 13 }}>No data for this period.</p>
-            : monthlyData.map(([month, amt]) => (
-              <div key={month} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-                <span style={{ fontSize: 12, color: "#6B7280", width: 60, flexShrink: 0 }}>{month}</span>
-                <div style={{ flex: 1, background: "#F3F4F6", borderRadius: 4, height: 20, overflow: "hidden" }}>
-                  <div style={{ width: `${(amt / maxMonth) * 100}%`, background: "#F59E0B", height: "100%", borderRadius: 4, transition: "width 0.5s" }} />
-                </div>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "#111827", width: 80, textAlign: "right", flexShrink: 0 }}>{formatCurrency(amt)}</span>
+      {/* Search bar */}
+      <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"11px 14px",marginBottom:11,position:"relative"}}>
+        <div style={{display:"flex",gap:10,alignItems:"center"}}>
+          <div style={{flex:1,position:"relative"}}>
+            <I v={hp} on={e=>setHp(e.target.value)} ph="🔍  HP No · Reg No · Customer Name · Mobile Number..."/>
+            {sRes.length>0&&(
+              <div style={{position:"absolute",top:"100%",left:0,right:0,background:C.white,
+                border:`1px solid ${C.bdr}`,borderRadius:"0 0 8px 8px",zIndex:200,boxShadow:"0 8px 24px rgba(0,0,0,.15)"}}>
+                {sRes.map(c=>(
+                  <div key={c.id} onClick={()=>pick(c)}
+                    style={{padding:"9px 13px",cursor:"pointer",borderBottom:"1px solid #EEF2F7",display:"flex",justifyContent:"space-between"}}
+                    onMouseEnter={e=>e.currentTarget.style.background=C.hov}
+                    onMouseLeave={e=>e.currentTarget.style.background=C.white}>
+                    <div><p style={{margin:0,fontWeight:700,fontSize:12}}>{c.customerName}
+                      <span style={{color:C.amber,fontWeight:400,marginLeft:8,fontFamily:"'IBM Plex Mono',monospace"}}>#{c.hpNumber}</span></p>
+                      <p style={{margin:0,fontSize:10,color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{c.mobile} · {c.regNumber} · {c.vehicleModel}</p></div>
+                    <Bdg c={c.status} color={c.status==="active"?"green":"red"}/>
+                  </div>
+                ))}
               </div>
-            ))}
-        </div>
-        <div style={S.card}>
-          <p style={S.sectionTitle}>Loan Status Breakdown</p>
-          {["active", "closed", "defaulted"].map(st => {
-            const count = fyCustomers.filter(c => c.status === st).length;
-            const pct = fyCustomers.length ? Math.round((count / fyCustomers.length) * 100) : 0;
-            return (
-              <div key={st} style={{ marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <span style={{ ...S.badge(st === "active" ? "green" : st === "defaulted" ? "red" : "") }}>{st}</span>
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>{count} ({pct}%)</span>
-                </div>
-                <div style={{ background: "#F3F4F6", borderRadius: 4, height: 8 }}>
-                  <div style={{ width: `${pct}%`, background: st === "active" ? "#10B981" : st === "defaulted" ? "#EF4444" : "#6B7280", height: "100%", borderRadius: 4 }} />
-                </div>
-              </div>
-            );
-          })}
-          <hr style={S.divider} />
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-            <span style={{ color: "#6B7280" }}>Est. Annual Interest Income</span>
-            <span style={{ fontWeight: 700, color: "#059669" }}>{formatCurrency(estimatedInterest)}</span>
+            )}
           </div>
+          {sel&&<Bt c="✕ Clear" on={()=>setSel(null)} v="outline" sm/>}
         </div>
       </div>
-      {/* All Payments Table */}
-      <div style={{ ...S.card, marginTop: 0 }}>
-        <p style={S.sectionTitle}>All Transactions — {fy}</p>
-        {fyPayments.length === 0
-          ? <p style={{ color: "#9CA3AF", fontSize: 13 }}>No transactions found.</p>
-          : (
-            <div style={{ overflowX: "auto" }}>
-              <table style={S.table}>
-                <thead><tr>{["Date", "Customer", "Loan No.", "Amount", "Mode", "Late Days", "Late Charge", "Collector"].map(h => <th key={h} style={S.th}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {[...fyPayments].sort((a, b) => new Date(b.date) - new Date(a.date)).map(p => (
-                    <tr key={p.id}>
-                      <td style={S.td}>{formatDate(p.date)}</td>
-                      <td style={{ ...S.td, fontWeight: 600 }}>{p.customer.customerName}</td>
-                      <td style={{ ...S.td, color: "#F59E0B", fontWeight: 700 }}>{p.customer.loanNumber}</td>
-                      <td style={{ ...S.td, fontWeight: 700, color: "#059669" }}>{formatCurrency(p.amount)}</td>
-                      <td style={S.td}><span style={S.badge("")}>{p.mode}</span></td>
-                      <td style={S.td}>{p.lateDays > 0 ? <span style={S.badge("red")}>{p.lateDays}d</span> : "—"}</td>
-                      <td style={S.td}>{p.lateCharge > 0 ? formatCurrency(p.lateCharge) : "—"}</td>
-                      <td style={S.td}>{p.collector}</td>
-                    </tr>
+
+      {sel?(
+        /* ── Receipt form — aqua green background like screenshot ── */
+        <div style={{display:"grid",gridTemplateColumns:"1fr 290px",gap:13}}>
+          <div style={{background:C.rcBg,border:`2px solid ${C.rcBdr}`,borderRadius:8,padding:"14px 18px"}}>
+            {/* Green title bar */}
+            <div style={{background:C.rcHdr,borderRadius:5,padding:"6px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span style={{color:"#fff",fontWeight:700,fontSize:13,fontFamily:"'IBM Plex Mono',monospace"}}>HP RECEIPT CREATION</span>
+              <span style={{color:"rgba(255,255,255,.5)",fontSize:11}}>Express Finance System</span>
+            </div>
+            {/* Header fields row */}
+            <div style={{display:"grid",gridTemplateColumns:"auto 1fr auto 1fr auto 1fr auto 1fr",gap:"4px 10px",alignItems:"center",marginBottom:10}}>
+              <span style={{fontSize:11,fontWeight:700}}>HP No</span>
+              <I v={sel.hpNumber} ro sx={{fontWeight:800,color:C.amber,fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,fontWeight:700}}>Reg No</span>
+              <I v={sel.regNumber} ro sx={{fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,fontWeight:700}}>Rcpt No</span>
+              <I v={rcptNo} ro sx={{fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,fontWeight:700}}>Date</span>
+              <I v={rcDate} on={e=>setRcDate(e.target.value)} type="date"/>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"auto 1fr auto 1fr",gap:"4px 10px",alignItems:"center",marginBottom:10}}>
+              <span style={{fontSize:11,fontWeight:700}}>Party Name</span>
+              <I v={sel.customerName} ro sx={{fontWeight:700}}/>
+              <span style={{fontSize:11,fontWeight:700}}>Cell</span>
+              <I v={sel.mobile} ro sx={{fontFamily:"'IBM Plex Mono',monospace"}}/>
+            </div>
+            <HR/>
+            {/* Amount fields — exact layout from screenshot */}
+            <div style={{display:"grid",gridTemplateColumns:"100px 140px 1fr",gap:"7px 12px",alignItems:"center"}}>
+              <span style={{fontWeight:700,fontSize:13,color:"#0D4D2C"}}>Dues</span>
+              <I v={dues} on={e=>setDues(e.target.value)} type="number" sx={{fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,color:"rgba(0,0,0,.4)"}}>Current EMI amount</span>
+
+              <span style={{fontWeight:700,fontSize:13,color:"#0D4D2C"}}>Default</span>
+              <I v={def} on={e=>setDef(e.target.value)} type="number" sx={{fontFamily:"'IBM Plex Mono',monospace",borderColor:ld>0?C.red:C.bdr,color:ld>0?C.red:C.tx}}/>
+              <span style={{fontSize:11,color:C.red}}>prin: 0.00 int: {fmtN(def)}</span>
+
+              <span style={{fontWeight:700,fontSize:13,color:"#0D4D2C"}}>Hand Loan</span>
+              <I v={hl} on={e=>setHl(e.target.value)} type="number" sx={{fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,color:"rgba(0,0,0,.4)"}}>Additional loan amount</span>
+
+              <span style={{fontWeight:700,fontSize:13,color:"#0D4D2C"}}>Add/Less</span>
+              <I v={al} on={e=>setAl(e.target.value)} type="number" sx={{fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <span style={{fontSize:11,color:"rgba(0,0,0,.4)"}}>+ve add, −ve deduct</span>
+
+              <span style={{fontWeight:800,fontSize:15}}>Total</span>
+              <I v={total} on={e=>setTotal(e.target.value)} type="number"
+                sx={{fontWeight:800,fontSize:15,borderColor:C.amber,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}/>
+              <div>
+                <Lb c="Pay Mode"/>
+                <Sl v={mode} on={e=>setMode(e.target.value)} opts={PAY_MODES}/>
+              </div>
+            </div>
+            <HR/>
+            {/* Due details table */}
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:5}}>
+              <span style={{fontSize:11,fontWeight:700,color:C.txM}}>Due Details</span>
+              <span style={{fontSize:11,fontWeight:700,color:C.txM}}>Def Details</span>
+            </div>
+            <div style={{overflowX:"auto",borderRadius:5,border:`1px solid ${C.rcBdr}`}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+                <thead><tr>
+                  {["Due No","Due Date","Due","Rcvd","Def Days","Def","Prv Bal","Rcvd"].map((h,i)=>(
+                    <th key={i} style={{padding:"5px 8px",background:"rgba(46,125,82,.15)",color:"#0D4D2C",fontWeight:700,
+                      fontSize:10,textAlign:["Due","Rcvd","Def","Prv Bal"].includes(h)?"right":"left",
+                      borderBottom:`1px solid ${C.rcBdr}`,fontFamily:"'IBM Plex Mono',monospace",borderRight:h==="Rcvd"&&i===3?`1px solid ${C.rcBdr}`:"none"}}>{h}</th>
                   ))}
+                </tr></thead>
+                <tbody>
+                  {pendDues.map((d,i)=>{
+                    const past=new Date(d.dueDate)<new Date();
+                    return <tr key={d.dueNo} style={{background:i%2?"rgba(255,255,255,.5)":"rgba(255,255,255,.25)"}}>
+                      <td style={{padding:"5px 8px",fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{d.dueNo}</td>
+                      <td style={{padding:"5px 8px",color:past?C.red:"#0D4D2C",fontFamily:"'IBM Plex Mono',monospace"}}>{fmtD(d.dueDate)}</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(d.due)}</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace",borderRight:`1px solid ${C.rcBdr}`}}>{i===0&&ld>0?<span style={{color:C.green}}>{fmtN(def)}</span>:"—"}</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{i===0&&ld>0?ld:"—"}</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{i===0&&ld>0?fmtN(def):"—"}</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>—</td>
+                      <td style={{padding:"5px 8px",textAlign:"right",fontFamily:"'IBM Plex Mono',monospace"}}>{i===0&&ld>0?<span style={{color:C.green}}>{fmtN(def)}</span>:"—"}</td>
+                    </tr>;
+                  })}
+                  {!pendDues.length&&<tr><td colSpan={8} style={{textAlign:"center",padding:14,color:"rgba(0,0,0,.4)"}}>All dues cleared ✅</td></tr>}
                 </tbody>
               </table>
             </div>
-          )
-        }
-      </div>
+            {/* Visit & remarks */}
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"8px 12px",marginTop:10}}>
+              <Fd label="Collector"><I v={coll} on={e=>setColl(e.target.value)} ph="Staff name"/></Fd>
+              <Fd label="Visit Result"><I v={visr} on={e=>setVisr(e.target.value)} ph="Result"/></Fd>
+              <Fd label="Promise Date"><I v={prom} on={e=>setProm(e.target.value)} type="date"/></Fd>
+              <Fd label="Remarks" span="3"><I v={rem} on={e=>setRem(e.target.value)} ph="Optional remarks"/></Fd>
+            </div>
+            {/* Bottom row — Tot Dues / Paid / Pend + buttons */}
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:12}}>
+              <div style={{display:"flex",gap:4}}>
+                {[["Tot. Dues",sel.installments||"—"],["Paid Dues",(sel.payments||[]).length],["Pend Dues",Math.max(0,Number(sel.installments||0)-(sel.payments||[]).length)]].map(([l,v])=>(
+                  <div key={l} style={{background:"rgba(255,255,255,.6)",borderRadius:5,padding:"5px 12px",textAlign:"center",minWidth:64}}>
+                    <p style={{margin:0,fontSize:9,color:"rgba(0,0,0,.5)"}}>{l}</p>
+                    <p style={{margin:"2px 0 0",fontSize:14,fontWeight:800,fontFamily:"'IBM Plex Mono',monospace"}}>{v}</p>
+                  </div>
+                ))}
+              </div>
+              <div style={{display:"flex",gap:7}}>
+                <Bt c="HP Rem Ctrl+X" on={()=>setSel(null)} v="outline" sm/>
+                <Bt c="Cold" on={()=>{}} v="secondary" sm/>
+                <Bt c="💾 Save" on={save} v="success" sx={{padding:"6px 22px"}}/>
+              </div>
+            </div>
+          </div>
+
+          {/* Right panel */}
+          <div>
+            <div style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:8,padding:"13px 15px",marginBottom:12}}>
+              {/* Photo placeholder */}
+              <div style={{width:"100%",height:90,background:"#E8F5E9",border:`1px dashed ${C.rcBdr}`,borderRadius:6,
+                display:"flex",alignItems:"center",justifyContent:"center",marginBottom:12,flexDirection:"column",gap:4}}>
+                <span style={{fontSize:28,opacity:.3}}>📷</span>
+                <span style={{fontSize:10,color:"rgba(0,0,0,.3)"}}>Photo</span>
+              </div>
+              <p style={{fontWeight:700,fontSize:12,margin:"0 0 7px"}}>📋 Loan Info</p>
+              <IR label="Loan Amt" val={fmt(sel.loanAmount)} mn/>
+              <IR label="Loan Dt" val={fmtD(sel.loanDate)}/>
+              <IR label="Last Rcpt Dt" val={fmtD(sel.lastRcptDate)} red={!sel.lastRcptDate}/>
+              <IR label="Ins Expiry Dt" val={fmtD(sel.insExpiryDate)} red={sel.insExpiryDate&&new Date(sel.insExpiryDate)<new Date()}/>
+              <IR label="Coln Visit" val={sel.colVisit?fmtD(sel.colVisit):"—"}/>
+              <IR label="Visit Result" val={sel.visitResult||"—"}/>
+              <IR label="Promise Dt" val={fmtD(sel.promiseDt)}/>
+            </div>
+            <div style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:8,padding:"13px 15px",marginBottom:12}}>
+              <p style={{fontWeight:700,fontSize:12,margin:"0 0 9px"}}>📊 Account</p>
+              {[["Loan Amount",fmt(sel.loanAmount),C.blue],["Total Paid",fmt(totPaid),C.green],
+                ["Current Due",fmt(Number(sel.emiAmount||0)+ld*Number(sel.latePerDay||0)),ld>0?C.red:C.amber],
+                ["Late Fine",ld>0?fmt(ld*Number(sel.latePerDay||0)):"—",C.red]].map(([l,v,c])=>(
+                <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"4px 0",borderBottom:"1px solid #EEF2F7"}}>
+                  <span style={{fontSize:11,color:C.txMt}}>{l}</span>
+                  <span style={{fontWeight:800,fontSize:12,color:c,fontFamily:"'IBM Plex Mono',monospace"}}>{v}</span>
+                </div>
+              ))}
+              {ld>0&&<div style={{background:C.rLt,borderRadius:6,padding:"7px 10px",marginTop:7}}>
+                <p style={{margin:0,fontSize:11,fontWeight:700,color:C.red}}>⚠ {ld} days overdue</p>
+                <p style={{margin:"2px 0 0",fontSize:11,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>Fine: {fmt(ld*Number(sel.latePerDay||0))}</p>
+              </div>}
+            </div>
+            <div style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:8,padding:"13px 15px"}}>
+              <p style={{fontWeight:700,fontSize:12,margin:"0 0 7px"}}>🧾 Recent Receipts</p>
+              {(sel.payments||[]).slice(-5).reverse().map(p=>(
+                <div key={p.id} style={{display:"flex",justifyContent:"space-between",padding:"4px 0",borderBottom:"1px solid #EEF2F7",fontSize:11}}>
+                  <span style={{color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{p.rcptNo} {fmtD(p.date)}</span>
+                  <span style={{fontWeight:700,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(p.amount)}</span>
+                </div>
+              ))}
+              {!(sel.payments||[]).length&&<p style={{fontSize:11,color:C.txMt}}>No receipts yet.</p>}
+            </div>
+          </div>
+        </div>
+      ):(
+        <div style={{textAlign:"center",padding:"60px 0",background:C.white,borderRadius:8,border:`2px dashed ${C.bdr}`}}>
+          <p style={{fontSize:38,marginBottom:12}}>🔍</p>
+          <p style={{fontSize:14,color:C.txMt,fontWeight:600}}>Search customer to create receipt</p>
+          <p style={{fontSize:12,color:C.txMt,marginTop:6}}>HP No · Reg No · Customer Name · Mobile — or press F7</p>
+        </div>
+      )}
+
+      {/* Print receipt modal */}
+      {print&&(
+        <Mo title="Payment Receipt" onClose={()=>setPrint(null)} width={480}
+          footer={<><Bt c="🖨️ Print" on={()=>window.print()}/><Bt c="Close" on={()=>setPrint(null)} v="outline"/></>}>
+          <div style={{background:C.rcBg,border:`2px dashed ${C.rcBdr}`,borderRadius:8,padding:"18px 22px"}}>
+            <div style={{textAlign:"center",marginBottom:13}}>
+              <h3 style={{margin:0,fontSize:17,fontWeight:800,color:"#0D4D2C"}}>{settings?.company?.name||APP}</h3>
+              <p style={{margin:"2px 0",fontSize:11,color:"rgba(0,0,0,.5)"}}>{settings?.company?.address||""}</p>
+              <div style={{background:C.rcHdr,borderRadius:5,padding:"4px 14px",display:"inline-block",marginTop:7}}>
+                <span style={{color:"#fff",fontSize:12,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>RECEIPT — {print.p.rcptNo}</span>
+              </div>
+            </div>
+            <HR/>
+            {[["Customer",print.c.customerName],["HP Number",print.c.hpNumber],["Reg. Number",print.c.regNumber||"—"],
+              ["Vehicle",print.c.vehicleModel||"—"],["Date",fmtD(print.p.date)],["Pay Mode",print.p.mode],
+              ["Collected By",print.p.collector],["EMI Amount",fmt(print.p.emiAmount)],
+              ["Late Fine",fmt(print.p.lateCharge)],["Remarks",print.p.remarks||"—"]].map(([k,v])=>(
+              <div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"5px 0",borderBottom:"1px solid rgba(0,0,0,.1)"}}>
+                <span style={{color:"rgba(0,0,0,.5)"}}>{k}</span><span style={{fontWeight:600}}>{v}</span>
+              </div>
+            ))}
+            <div style={{display:"flex",justifyContent:"space-between",marginTop:12,padding:"10px 0",borderTop:`2px solid ${C.rcHdr}`}}>
+              <span style={{fontWeight:800,fontSize:15}}>Total Received</span>
+              <span style={{fontWeight:800,fontSize:20,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(print.p.amount)}</span>
+            </div>
+            <p style={{fontSize:10,color:"rgba(0,0,0,.4)",textAlign:"center",marginTop:9}}>Thank you for your payment. Please retain this receipt.</p>
+          </div>
+        </Mo>
+      )}
     </div>
   );
 };
 
-// ── Settings ──────────────────────────────────────────────────────────────────
-const SettingsPage = ({ customers, onRestore }) => {
-  const [importText, setImportText] = useState("");
-  const [msg, setMsg] = useState("");
-
-  const exportData = () => {
-    const data = JSON.stringify({ customers, exportedAt: new Date().toISOString(), version: "1.0" }, null, 2);
-    const blob = new Blob([data], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url;
-    a.download = `projectfree-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setMsg("✅ Backup exported successfully!");
-    setTimeout(() => setMsg(""), 3000);
+/* ═══════════════════════════════════════════════════════════════
+   SETTLEMENT
+═══════════════════════════════════════════════════════════════ */
+const Settlement = ({customers,onUpdate,addLog}) => {
+  const [q,setQ]=useState(""),[sel,setSel]=useState(null),[sRes,setSRes]=useState([]);
+  const [disc,setDisc]=useState("0"),[sDate,setSDate]=useState(tod()),[done,setDone]=useState(null);
+  useEffect(()=>{
+    if(!q){setSRes([]);return;}
+    setSRes(customers.filter(c=>c.status==="active"&&[c.hpNumber,c.customerName,c.mobile].some(v=>v?.toLowerCase().includes(q.toLowerCase()))).slice(0,6));
+  },[q,customers]);
+  const totPaid=sel?(sel.payments||[]).reduce((s,p)=>s+Number(p.amount||0),0):0;
+  const outstanding=sel?Math.max(0,Number(sel.loanAmount||0)-totPaid):0;
+  const settleAmt=outstanding-Number(disc||0);
+  const doSettle=()=>{
+    if(!sel)return;
+    if(!window.confirm(`Settle ${sel.customerName} for ${fmt(settleAmt)}?`))return;
+    const upd={...sel,status:"closed",settlementDate:sDate,settlementAmt:settleAmt,discount:Number(disc)};
+    onUpdate(upd);addLog({action:"SETTLEMENT",entity:"Customer",entityId:sel.id,details:`${sel.customerName}: ${fmt(settleAmt)}`});
+    setDone({c:sel,settleAmt,disc:Number(disc),date:sDate});setSel(null);setQ("");setSRes([]);
   };
-
-  const importData = () => {
-    try {
-      const parsed = JSON.parse(importText);
-      if (!parsed.customers) { setMsg("❌ Invalid backup file format."); return; }
-      if (window.confirm(`Import ${parsed.customers.length} records? This will merge with existing data.`)) {
-        onRestore(parsed.customers);
-        setImportText("");
-        setMsg("✅ Data imported successfully!");
-        setTimeout(() => setMsg(""), 3000);
-      }
-    } catch {
-      setMsg("❌ Invalid JSON format.");
-    }
-  };
-
   return (
     <div>
-      {msg && <div style={{ background: msg.startsWith("✅") ? "#D1FAE5" : "#FEE2E2", color: msg.startsWith("✅") ? "#065F46" : "#991B1B", padding: "12px 18px", borderRadius: 10, marginBottom: 20, fontWeight: 600, fontSize: 14 }}>{msg}</div>}
-      <div style={S.card}>
-        <p style={S.sectionTitle}>💾 Backup & Restore</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24 }}>
-          <div>
-            <h3 style={{ margin: "0 0 10px", fontSize: 15, fontWeight: 600 }}>Export Backup</h3>
-            <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 14 }}>Export all customer records and payment history as a JSON file. Store this file safely.</p>
-            <p style={{ fontSize: 13, color: "#374151", marginBottom: 16 }}><strong>{customers.length}</strong> customers · <strong>{customers.reduce((s, c) => s + (c.payments?.length || 0), 0)}</strong> payments</p>
-            <button style={S.btn("primary")} onClick={exportData}>📤 Export Backup</button>
-          </div>
-          <div>
-            <h3 style={{ margin: "0 0 10px", fontSize: 15, fontWeight: 600 }}>Import Backup</h3>
-            <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 14 }}>Paste the JSON content from a backup file below to restore data.</p>
-            <textarea style={{ ...S.input, height: 100, resize: "vertical", marginBottom: 12 }} value={importText} onChange={e => setImportText(e.target.value)} placeholder="Paste JSON backup content here..." />
-            <button style={S.btn("success")} onClick={importData} disabled={!importText}>📥 Import Data</button>
-          </div>
-        </div>
-      </div>
-      <div style={S.card}>
-        <p style={S.sectionTitle}>ℹ️ System Info</p>
-        <div style={S.grid2}>
-          {[
-            ["Application", "ProjectFree — Vehicle Finance Management"],
-            ["Version", "2.0.0 Production"],
-            ["Build", "React + Vite + Electron"],
-            ["Database", "Persistent Cloud Storage"],
-            ["Total Customers", customers.length],
-            ["Total Payments", customers.reduce((s, c) => s + (c.payments?.length || 0), 0)],
-            ["Total Portfolio", formatCurrency(customers.reduce((s, c) => s + Number(c.loanAmount || 0), 0))],
-            ["Total Collected", formatCurrency(customers.flatMap(c => c.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0))],
-          ].map(([k, v]) => (
-            <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderBottom: "1px solid #F3F4F6" }}>
-              <span style={{ fontSize: 13, color: "#6B7280" }}>{k}</span>
-              <span style={{ fontSize: 13, fontWeight: 600, color: "#111827" }}>{v}</span>
+      <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px",marginBottom:13}}>
+        <p style={{fontWeight:700,fontSize:13,marginBottom:9}}>🔍 Search Customer for Settlement</p>
+        <div style={{position:"relative",width:420}}>
+          <I v={q} on={e=>setQ(e.target.value)} ph="HP No, Customer Name or Mobile..."/>
+          {sRes.length>0&&(
+            <div style={{position:"absolute",top:"100%",left:0,right:0,background:C.white,
+              border:`1px solid ${C.bdr}`,borderRadius:"0 0 8px 8px",zIndex:100,boxShadow:"0 6px 20px rgba(0,0,0,.12)"}}>
+              {sRes.map(c=>(
+                <div key={c.id} onClick={()=>{setSel(c);setQ("");setSRes([]);setDisc("0");}}
+                  style={{padding:"9px 13px",cursor:"pointer",borderBottom:"1px solid #EEF2F7"}}
+                  onMouseEnter={e=>e.currentTarget.style.background=C.hov}
+                  onMouseLeave={e=>e.currentTarget.style.background=C.white}>
+                  <p style={{margin:0,fontWeight:700,fontSize:12}}>{c.customerName} <span style={{color:C.amber}}>#{c.hpNumber}</span></p>
+                  <p style={{margin:0,fontSize:10,color:C.txMt}}>{c.regNumber} · {c.mobile}</p>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       </div>
+      {sel&&(
+        <div style={{display:"grid",gridTemplateColumns:"1fr 300px",gap:13}}>
+          <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"14px 18px"}}>
+            <SB t="Settlement Calculation" icon="💰"/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"9px 18px",marginBottom:13}}>
+              {[["HP Number",sel.hpNumber,true],["Customer",sel.customerName,false],
+                ["Vehicle",sel.vehicleModel||"—",false],["Reg No",sel.regNumber||"—",true],
+                ["Loan Amount",fmt(sel.loanAmount),true],["Total Paid",fmt(totPaid),true]].map(([l,v,mn])=>(
+                <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #EEF2F7"}}>
+                  <span style={{fontSize:12,color:C.txMt}}>{l}</span>
+                  <span style={{fontWeight:700,fontSize:12,fontFamily:mn?"'IBM Plex Mono',monospace":"inherit"}}>{v}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{background:C.aLt,borderRadius:8,padding:"13px 16px",marginBottom:13}}>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:14,marginBottom:9}}>
+                <span style={{fontWeight:700}}>Outstanding Balance</span>
+                <span style={{fontWeight:800,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(outstanding)}</span>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Fd label="Discount / Waiver (₹)"><I v={disc} on={e=>setDisc(e.target.value)} type="number"/></Fd>
+                <Fd label="Settlement Date"><I v={sDate} on={e=>setSDate(e.target.value)} type="date"/></Fd>
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:16,marginTop:12,padding:"10px 0",borderTop:`2px solid ${C.rcBdr}`}}>
+                <span style={{fontWeight:800}}>Final Settlement Amount</span>
+                <span style={{fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(settleAmt)}</span>
+              </div>
+            </div>
+            <Bt c={`✅ Settle Account — ${fmt(settleAmt)}`} on={doSettle} v="success" sx={{width:"100%",padding:"9px"}}/>
+          </div>
+          <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px"}}>
+            <p style={{fontWeight:700,fontSize:12,margin:"0 0 8px"}}>📊 Loan Summary</p>
+            {[["Installments",sel.installments],["Paid",((sel.payments||[]).length)],
+              ["Pending",Math.max(0,Number(sel.installments||0)-(sel.payments||[]).length)],
+              ["Loan Date",fmtD(sel.loanDate)],["Next Due",fmtD(sel.nextDueDate)]].map(([l,v])=>(
+              <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"5px 0",borderBottom:"1px solid #EEF2F7",fontSize:12}}>
+                <span style={{color:C.txMt}}>{l}</span><span style={{fontWeight:700}}>{v}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {done&&(
+        <Mo title="Settlement Complete" onClose={()=>setDone(null)} width={440}
+          footer={<><Bt c="🖨️ Print" on={()=>window.print()}/><Bt c="Close" on={()=>setDone(null)} v="outline"/></>}>
+          <div style={{background:C.gLt,borderRadius:10,padding:"20px 22px",textAlign:"center"}}>
+            <p style={{fontSize:36,marginBottom:8}}>✅</p>
+            <h3 style={{margin:0,fontSize:16,fontWeight:800}}>{done.c.customerName}</h3>
+            <p style={{margin:"4px 0",color:C.txMt}}>{done.c.hpNumber} — Account Settled</p>
+            <div style={{margin:"13px 0",padding:"12px",background:"rgba(255,255,255,.6)",borderRadius:8}}>
+              <p style={{fontSize:11,color:C.txMt,margin:"0 0 4px"}}>Settlement Amount</p>
+              <p style={{fontSize:28,fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace",margin:0}}>{fmt(done.settleAmt)}</p>
+              {done.disc>0&&<p style={{fontSize:11,color:C.txMt,marginTop:4}}>Discount: {fmt(done.disc)}</p>}
+            </div>
+            <p style={{fontSize:11,color:C.txMt}}>{fmtD(done.date)}</p>
+          </div>
+        </Mo>
+      )}
     </div>
   );
 };
 
-// ── Navigation Items ──────────────────────────────────────────────────────────
-const NAV = [
-  { id: "dashboard", label: "Dashboard", icon: "📊", section: "main" },
-  { id: "customers", label: "Customers", icon: "👥", section: "main" },
-  { id: "billing", label: "Billing & Collection", icon: "💳", section: "main" },
-  { id: "reports", label: "Reports", icon: "📈", section: "reports" },
-  { id: "settings", label: "Settings & Backup", icon: "⚙️", section: "system" },
-];
+/* ═══════════════════════════════════════════════════════════════
+   REPORTS
+═══════════════════════════════════════════════════════════════ */
+const DueRpt = ({customers}) => {
+  const now=new Date();now.setHours(0,0,0,0);
+  const [fy,setFy]=useState("all"),[filter,setFilter]=useState("overdue");
+  const list = useMemo(()=>{
+    let r=customers.filter(c=>(fy==="all"||c.financialYear===fy)&&c.status==="active");
+    if(filter==="overdue")r=r.filter(c=>c.nextDueDate&&new Date(c.nextDueDate)<now);
+    if(filter==="today")r=r.filter(c=>c.nextDueDate===tod());
+    return r.map(c=>({...c,ld:ldays(c.nextDueDate),lf:ldays(c.nextDueDate)*Number(c.latePerDay||0)})).sort((a,b)=>b.ld-a.ld);
+  },[customers,fy,filter]);
+  const totDue=list.reduce((s,c)=>s+Number(c.emiAmount||0)+c.lf,0);
+  return <div>
+    <div style={{display:"flex",gap:10,marginBottom:11,alignItems:"center",flexWrap:"wrap"}}>
+      <Sl v={fy} on={e=>setFy(e.target.value)} opts={[{value:"all",label:"All Years"},...FY.map(y=>({value:y,label:y}))]} sx={{width:140}}/>
+      <Sl v={filter} on={e=>setFilter(e.target.value)} opts={[{value:"all",label:"All Active"},{value:"overdue",label:"Overdue Only"},{value:"today",label:"Due Today"}]} sx={{width:140}}/>
+      <div style={{marginLeft:"auto",display:"flex",gap:10,alignItems:"center"}}>
+        <Bdg c={`${list.length} accounts`} color="blue"/>
+        <span style={{fontWeight:800,fontSize:13,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>Total: {fmt(totDue)}</span>
+      </div>
+    </div>
+    <TW><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+      <thead><tr>{[["HP No"],["Customer"],["Mobile"],["Reg No"],["Vehicle"],["Due Date"],["Late Days","ct"],["EMI","r"],["Late Fine","r"],["Total Due","r"]].map(([h,align])=><TH key={h} c={h} r={align==="r"} ct={align==="ct"}/>)}</tr></thead>
+      <tbody>
+        {!list.length&&<tr><td colSpan={10} style={{textAlign:"center",padding:32,color:C.txMt}}>No records.</td></tr>}
+        {list.map((c,i)=><tr key={c.id} className="tr" style={{background:i%2?C.str:C.white}}>
+          <TD c={<span style={{color:C.amber,fontWeight:800,fontFamily:"'IBM Plex Mono',monospace"}}>{c.hpNumber}</span>}/>
+          <TD c={c.customerName} bold/><TD c={c.mobile} mn/><TD c={c.regNumber||"—"} mn/>
+          <TD c={c.vehicleModel}/><TD c={<span style={{color:C.red}}>{fmtD(c.nextDueDate)}</span>}/>
+          <TD c={<Bdg c={`${c.ld}d`} color={c.ld>30?"red":c.ld>7?"amber":"green"}/>} ct/>
+          <TD c={fmtN(c.emiAmount)} r mn/><TD c={<span style={{color:C.red}}>{fmtN(c.lf)}</span>} r mn/>
+          <TD c={<span style={{fontWeight:800,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(Number(c.emiAmount||0)+c.lf)}</span>} r/>
+        </tr>)}
+      </tbody>
+    </table></TW>
+  </div>;
+};
 
-const PAGE_TITLES = { dashboard: "Dashboard", customers: "Customer Management", billing: "Billing & Collection", reports: "Reports", settings: "Settings & Backup" };
+const CollRpt = ({customers}) => {
+  const mo=new Date();const fm=`${mo.getFullYear()}-${String(mo.getMonth()+1).padStart(2,"0")}`;
+  const [from,setFrom]=useState(`${fm}-01`),[to,setTo]=useState(tod());
+  const allPay=useMemo(()=>customers.flatMap(c=>(c.payments||[]).map(p=>({...p,cust:c}))),[customers]);
+  const fil=useMemo(()=>allPay.filter(p=>p.date>=from&&p.date<=to).sort((a,b)=>b.date.localeCompare(a.date)),[allPay,from,to]);
+  const total=fil.reduce((s,p)=>s+Number(p.amount||0),0);
+  const byMode=fil.reduce((m,p)=>{m[p.mode]=(m[p.mode]||0)+Number(p.amount||0);return m;},{});
+  return <div>
+    <div style={{display:"flex",gap:10,marginBottom:11,alignItems:"center",flexWrap:"wrap"}}>
+      <span style={{fontSize:12,fontWeight:600}}>From:</span><I v={from} on={e=>setFrom(e.target.value)} type="date" sx={{width:140}}/>
+      <span style={{fontSize:12,fontWeight:600}}>To:</span><I v={to} on={e=>setTo(e.target.value)} type="date" sx={{width:140}}/>
+      <div style={{marginLeft:"auto",display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        {Object.entries(byMode).map(([m,a])=><Bdg key={m} c={`${m}: ${fmt(a)}`} color="blue"/>)}
+        <span style={{fontWeight:800,fontSize:13,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(total)}</span>
+      </div>
+    </div>
+    <TW><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+      <thead><tr>{[["Date"],["Receipt No"],["Customer"],["HP No"],["Vehicle"],["EMI","r"],["Fine","r"],["Amount","r"],["Mode"],["Collector"]].map(([h,align])=><TH key={h} c={h} r={align==="r"}/>)}</tr></thead>
+      <tbody>
+        {!fil.length&&<tr><td colSpan={10} style={{textAlign:"center",padding:32,color:C.txMt}}>No payments for period.</td></tr>}
+        {fil.map((p,i)=><tr key={p.id} className="tr" style={{background:i%2?C.str:C.white}}>
+          <TD c={fmtD(p.date)}/><TD c={p.rcptNo} mn bold col={C.amber}/>
+          <TD c={p.cust.customerName} bold/><TD c={p.cust.hpNumber} mn/>
+          <TD c={p.cust.vehicleModel}/><TD c={fmtN(p.emiAmount)} r mn/>
+          <TD c={p.lateCharge>0?<span style={{color:C.red}}>{fmtN(p.lateCharge)}</span>:"—"} r mn/>
+          <TD c={<span style={{fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(p.amount)}</span>} r/>
+          <TD c={<Bdg c={p.mode} color="blue"/>}/><TD c={p.collector}/>
+        </tr>)}
+      </tbody>
+    </table></TW>
+  </div>;
+};
 
-// ── App Root ──────────────────────────────────────────────────────────────────
+const PnLRpt = ({customers,expenses}) => {
+  const [fy,setFy]=useState("2026-2027");
+  const fyC=customers.filter(c=>c.financialYear===fy);
+  const allPay=customers.flatMap(c=>(c.payments||[]));
+  const fyChk=d=>{if(!d)return false;const dt=new Date(d);const y=parseInt(fy);return(dt.getFullYear()===y&&dt.getMonth()>=3)||(dt.getFullYear()===y+1&&dt.getMonth()<3);};
+  const fyPay=allPay.filter(p=>fyChk(p.date));
+  const fyExp=(expenses||[]).filter(e=>fyChk(e.date));
+  const totColl=fyPay.reduce((s,p)=>s+Number(p.amount||0),0);
+  const totFine=fyPay.reduce((s,p)=>s+Number(p.lateCharge||0),0);
+  const totExp=fyExp.reduce((s,e)=>s+Number(e.amount||0),0);
+  const net=totColl-totExp;
+  const byCat=fyExp.reduce((m,e)=>{m[e.category]=(m[e.category]||0)+Number(e.amount||0);return m;},{});
+  return <div>
+    <div style={{display:"flex",gap:10,marginBottom:14,alignItems:"center"}}>
+      <span style={{fontWeight:700,fontSize:13}}>Financial Year:</span>
+      <Sl v={fy} on={e=>setFy(e.target.value)} opts={FY} sx={{width:150}}/>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:11,marginBottom:14}}>
+      <SC label="Total Collection" value={fmt(totColl)} color={C.green} icon="💰"/>
+      <SC label="Late Fine Collected" value={fmt(totFine)} color={C.amber} icon="⏰"/>
+      <SC label="Total Expenses" value={fmt(totExp)} color={C.red} icon="💸"/>
+      <SC label="Net Profit" value={fmt(net)} color={net>=0?C.green:C.red} icon={net>=0?"📈":"📉"}/>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:13}}>
+      <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"14px 17px"}}>
+        <p style={{fontWeight:700,fontSize:13,margin:"0 0 11px"}}>💰 Income Summary</p>
+        {[["EMI Collection",fmt(totColl-totFine)],["Late Fine Collected",fmt(totFine)],["Gross Income",fmt(totColl)],["Loans in FY",`${fyC.length} accounts`]].map(([l,v])=>(
+          <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #EEF2F7",fontSize:13}}>
+            <span style={{color:C.txMt}}>{l}</span>
+            <span style={{fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{v}</span>
+          </div>
+        ))}
+        <div style={{display:"flex",justifyContent:"space-between",padding:"10px 0",marginTop:4,borderTop:`2px solid ${C.hdr}`}}>
+          <span style={{fontWeight:800,fontSize:14}}>Net Profit / Loss</span>
+          <span style={{fontWeight:800,fontSize:17,color:net>=0?C.green:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(net)}</span>
+        </div>
+      </div>
+      <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"14px 17px"}}>
+        <p style={{fontWeight:700,fontSize:13,margin:"0 0 11px"}}>💸 Expense Breakdown</p>
+        {Object.entries(byCat).length?Object.entries(byCat).map(([cat,amt])=>(
+          <div key={cat} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:"1px solid #EEF2F7",fontSize:13}}>
+            <span style={{color:C.txMt}}>{cat}</span>
+            <span style={{fontWeight:700,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(amt)}</span>
+          </div>
+        )):<p style={{color:C.txMt,fontSize:12}}>No expenses for this FY.</p>}
+      </div>
+    </div>
+  </div>;
+};
+
+const SearchRpt = ({customers,onReceipt,onEdit}) => {
+  const [q,setQ]=useState(""),[field,setField]=useState("all"),[minL,setMinL]=useState(""),[maxL,setMaxL]=useState("");
+  const res=useMemo(()=>{
+    if(!q&&!minL&&!maxL)return[];
+    const qq=q.toLowerCase();
+    return customers.filter(c=>{
+      const fMap={all:[c.hpNumber,c.loanNumber,c.customerName,c.mobile,c.altMobile,c.regNumber,c.vehicleModel,c.guarantorName,c.area],
+        hp:[c.hpNumber],loan:[c.loanNumber],name:[c.customerName],mobile:[c.mobile,c.altMobile],
+        reg:[c.regNumber],model:[c.vehicleModel],guarantor:[c.guarantorName],area:[c.area]};
+      const matchQ=!qq||(fMap[field]||fMap.all).some(v=>v?.toLowerCase().includes(qq));
+      const la=Number(c.loanAmount||0);
+      return matchQ&&(!minL||la>=Number(minL))&&(!maxL||la<=Number(maxL));
+    });
+  },[customers,q,field,minL,maxL]);
+  return <div>
+    <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px",marginBottom:11}}>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:9}}>
+        <Sl v={field} on={e=>setField(e.target.value)} opts={[{value:"all",label:"All Fields"},{value:"hp",label:"HP No"},{value:"loan",label:"Loan No"},{value:"name",label:"Name"},{value:"mobile",label:"Mobile"},{value:"reg",label:"Reg No"},{value:"model",label:"Vehicle"},{value:"guarantor",label:"Guarantor"},{value:"area",label:"Area"}]} sx={{width:140}}/>
+        <I v={q} on={e=>setQ(e.target.value)} ph="🔍  Search..." sx={{width:300}}/>
+        {(q||minL||maxL)&&<span style={{fontSize:12,color:C.txMt,alignSelf:"center"}}>{res.length} results</span>}
+      </div>
+      <div style={{display:"flex",gap:10,alignItems:"center"}}>
+        <span style={{fontSize:12,fontWeight:600}}>Loan Amount:</span>
+        <I v={minL} on={e=>setMinL(e.target.value)} ph="Min ₹" type="number" sx={{width:120}}/>
+        <span style={{fontSize:12,color:C.txMt}}>to</span>
+        <I v={maxL} on={e=>setMaxL(e.target.value)} ph="Max ₹" type="number" sx={{width:120}}/>
+      </div>
+    </div>
+    {(q||minL||maxL)?<TW><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+      <thead><tr>{[["HP No"],["Customer"],["Mobile"],["Reg No / Vehicle"],["Loan Amt","r"],["Next Due"],["Status","ct"],["Actions"]].map(([h,a])=><TH key={h} c={h} r={a==="r"} ct={a==="ct"}/>)}</tr></thead>
+      <tbody>
+        {!res.length&&<tr><td colSpan={8} style={{textAlign:"center",padding:24,color:C.txMt}}>No results found.</td></tr>}
+        {res.map((c,i)=><tr key={c.id} className="tr" style={{background:i%2?C.str:C.white}}>
+          <TD c={<span style={{color:C.amber,fontWeight:800,fontFamily:"'IBM Plex Mono',monospace"}}>{c.hpNumber}</span>}/>
+          <TD c={<><p style={{margin:0,fontWeight:700}}>{c.customerName}</p><p style={{margin:0,fontSize:10,color:C.txMt}}>{c.fatherName}</p></>}/>
+          <TD c={c.mobile} mn/><TD c={<><p style={{margin:0}}>{c.regNumber}</p><p style={{margin:0,fontSize:10,color:C.txMt}}>{c.vehicleModel}</p></>}/>
+          <TD c={fmtN(c.loanAmount)} r mn bold/><TD c={<span style={{color:ldays(c.nextDueDate)>0?C.red:C.tx}}>{fmtD(c.nextDueDate)}</span>}/>
+          <TD c={<Bdg c={c.status} color={c.status==="active"?"green":c.status==="closed"?"":"red"}/>} ct/>
+          <TD c={<div style={{display:"flex",gap:5}}><Bt c="Receipt" on={()=>onReceipt(c)} v="primary" sm/><Bt c="Edit" on={()=>onEdit(c)} v="secondary" sm/></div>}/>
+        </tr>)}
+      </tbody>
+    </table></TW>:<div style={{textAlign:"center",padding:"48px 0",color:C.txMt}}><p style={{fontSize:28}}>🔍</p><p style={{fontWeight:600,fontSize:13}}>Type to search (F2)</p></div>}
+  </div>;
+};
+
+/* ═══════════════════════════════════════════════════════════════
+   ACCOUNTS
+═══════════════════════════════════════════════════════════════ */
+const CashBook = ({customers,expenses}) => {
+  const [date,setDate]=useState(tod()),[openBal,setOpenBal]=useState("0");
+  const pays=useMemo(()=>customers.flatMap(c=>(c.payments||[]).filter(p=>p.date===date).map(p=>({...p,cust:c}))),[customers,date]);
+  const exp=useMemo(()=>(expenses||[]).filter(e=>e.date===date),[expenses,date]);
+  const rcpts=pays.reduce((s,p)=>s+Number(p.amount||0),0);
+  const expts=exp.reduce((s,e)=>s+Number(e.amount||0),0);
+  const closing=Number(openBal||0)+rcpts-expts;
+  return <div>
+    <div style={{display:"flex",gap:10,marginBottom:13,alignItems:"center",flexWrap:"wrap"}}>
+      <Lb c="Date:"/><I v={date} on={e=>setDate(e.target.value)} type="date" sx={{width:160}}/>
+      <Lb c="Opening Balance:"/><I v={openBal} on={e=>setOpenBal(e.target.value)} type="number" sx={{width:120}}/>
+      <div style={{marginLeft:"auto",display:"flex",gap:9}}>
+        {[["Opening",fmt(openBal),C.blue],["Receipts",fmt(rcpts),C.green],["Expenses",fmt(expts),C.red],["Closing",fmt(closing),C.amber]].map(([l,v,c])=>(
+          <div key={l} style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:7,padding:"7px 13px",textAlign:"center"}}>
+            <p style={{margin:0,fontSize:9,color:C.txMt,textTransform:"uppercase"}}>{l}</p>
+            <p style={{margin:"3px 0 0",fontSize:14,fontWeight:800,color:c,fontFamily:"'IBM Plex Mono',monospace"}}>{v}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:13}}>
+      {[{bg:C.hdr,title:`💰 Receipts — ${fmtD(date)}`,rows:pays,cols:[["Customer",p=>p.cust.customerName],["Receipt No",p=>p.rcptNo],["Mode",p=><Bdg c={p.mode} color="blue"/>],["Amount",p=><span style={{fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(p.amount)}</span>,true]],empty:"No receipts."},{bg:C.red,title:`💸 Expenses — ${fmtD(date)}`,rows:exp,cols:[["Category",e=>e.category],["Description",e=>e.desc||"—"],["Amount",e=><span style={{fontWeight:800,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(e.amount)}</span>,true]],empty:"No expenses."}].map(({bg,title,rows,cols,empty})=>(
+        <div key={title} style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:8,overflow:"hidden"}}>
+          <div style={{background:bg,padding:"8px 13px"}}><span style={{color:"#fff",fontWeight:700,fontSize:12}}>{title}</span></div>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+            <thead><tr>{cols.map(([h,,r])=><TH key={h} c={h} r={!!r}/>)}</tr></thead>
+            <tbody>
+              {rows.map((row,i)=><tr key={row.id} className="tr" style={{background:i%2?C.str:C.white}}>
+                {cols.map(([h,fn,r])=><TD key={h} c={fn(row)} r={!!r}/>)}
+              </tr>)}
+              {!rows.length&&<tr><td colSpan={cols.length} style={{textAlign:"center",padding:20,color:C.txMt,fontSize:12}}>{empty}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </div>
+  </div>;
+};
+
+const ExpenseEntry = ({expenses,onAdd,onDel}) => {
+  const [f,setF]=useState({date:tod(),category:EXP_CATS[0],amount:"",desc:"",by:""});
+  const s=k=>e=>setF(p=>({...p,[k]:e.target.value}));
+  const add=()=>{if(!f.amount){alert("Enter amount.");return;}onAdd({...f,id:gid(),amount:Number(f.amount)});setF(p=>({...p,amount:"",desc:""}));};
+  return <div>
+    <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"13px 15px",marginBottom:13}}>
+      <p style={{fontWeight:700,fontSize:13,margin:"0 0 11px"}}>➕ New Expense</p>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr 1fr",gap:"9px 13px",alignItems:"end"}}>
+        <Fd label="Date"><I v={f.date} on={s("date")} type="date"/></Fd>
+        <Fd label="Category"><Sl v={f.category} on={s("category")} opts={EXP_CATS}/></Fd>
+        <Fd label="Amount (₹)"><I v={f.amount} on={s("amount")} type="number" ph="0"/></Fd>
+        <Fd label="Description"><I v={f.desc} on={s("desc")} ph="Details"/></Fd>
+        <Fd label="Added By"><div style={{display:"flex",gap:6}}><I v={f.by} on={s("by")} ph="Staff"/><Bt c="Add" on={add}/></div></Fd>
+      </div>
+    </div>
+    <TW><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+      <thead><tr>{[["Date"],["Category"],["Description"],["Added By"],["Amount","r"],[""]].map(([h,a])=><TH key={h} c={h} r={a==="r"}/>)}</tr></thead>
+      <tbody>
+        {[...(expenses||[])].reverse().map((e,i)=><tr key={e.id} className="tr" style={{background:i%2?C.str:C.white}}>
+          <TD c={fmtD(e.date)}/><TD c={e.category}/><TD c={e.desc||"—"}/><TD c={e.addedBy||e.by||"—"}/>
+          <TD c={<span style={{fontWeight:800,color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(e.amount)}</span>} r/>
+          <TD c={<Bt c="🗑" on={()=>onDel(e.id)} v="danger" sm/>}/>
+        </tr>)}
+        {!(expenses||[]).length&&<tr><td colSpan={6} style={{textAlign:"center",padding:24,color:C.txMt}}>No expenses yet.</td></tr>}
+      </tbody>
+    </table></TW>
+  </div>;
+};
+
+/* ═══════════════════════════════════════════════════════════════
+   FEATURES — Setup, SMS, Users, History, Backup, Tally
+═══════════════════════════════════════════════════════════════ */
+const GenSetup = ({settings,onSave}) => {
+  const [f,setF]=useState(settings||DEF_SETTINGS);
+  const sC=k=>e=>setF(p=>({...p,company:{...p.company,[k]:e.target.value}}));
+  const sR=k=>e=>setF(p=>({...p,[k]:e.target.value}));
+  return <div>
+    <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"14px 18px",marginBottom:13}}>
+      <SB t="Company Information" icon="🏢"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Company Name"><I v={f.company.name} on={sC("name")} ph="Company name"/></Fd>
+        <Fd label="Branch"><I v={f.company.branch} on={sC("branch")} ph="Branch"/></Fd>
+        <Fd label="State"><I v={f.company.state} on={sC("state")} ph="State"/></Fd>
+        <Fd label="City"><I v={f.company.city} on={sC("city")} ph="City"/></Fd>
+        <Fd label="Phone"><I v={f.company.phone} on={sC("phone")} ph="Phone"/></Fd>
+        <Fd label="Email"><I v={f.company.email} on={sC("email")} ph="Email"/></Fd>
+        <Fd label="Financial Year"><Sl v={f.company.fy} on={sC("fy")} opts={FY}/></Fd>
+        <Fd label="HP No Prefix"><I v={f.company.hpPrefix} on={sC("hpPrefix")} ph="A"/></Fd>
+        <Fd label="Address" span="3"><I v={f.company.address} on={sC("address")} ph="Full address" rows={2}/></Fd>
+      </div>
+      <SB t="Voucher Settings" icon="🧾"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"9px 15px"}}>
+        <Fd label="Receipt Prefix"><I v={f.receiptPrefix} on={sR("receiptPrefix")} ph="RCP"/></Fd>
+        <Fd label="Next Receipt No"><I v={f.nextRcptNo} on={sR("nextRcptNo")} type="number"/></Fd>
+        <Fd label="Late Charge/Day (₹)"><I v={f.latePerDay} on={sR("latePerDay")} type="number" ph="2"/></Fd>
+      </div>
+    </div>
+    <div style={{display:"flex",justifyContent:"flex-end"}}><Bt c="💾 Save Settings" on={()=>onSave(f)}/></div>
+  </div>;
+};
+
+const SmsPage = ({settings,onSave}) => {
+  const [api,setApi]=useState(settings?.smsApi||"");
+  const [tpl,setTpl]=useState(settings?.smsTpl||DEF_SETTINGS.smsTpl);
+  const [auto,setAuto]=useState(!!settings?.autoSms);
+  const prev=tpl.replace("{name}","Rajan S").replace("{emi}","4200").replace("{date}","28 May 2026").replace("{company}",settings?.company?.name||APP);
+  return <div>
+    <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"14px 18px",marginBottom:13}}>
+      <SB t="SMS Configuration" icon="📱"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"11px 18px"}}>
+        <Fd label="SMS API Key"><I v={api} on={e=>setApi(e.target.value)} ph="API key"/></Fd>
+        <Fd label="Sender ID"><I ph="FINANCE"/></Fd>
+        <Fd label="Due Reminder Template" span="2"><I v={tpl} on={e=>setTpl(e.target.value)} rows={3} ph="Use {name},{emi},{date},{company}"/></Fd>
+      </div>
+      <div style={{background:"#F0FDF4",border:`1px solid ${C.gLt}`,borderRadius:8,padding:"11px 15px",marginTop:11}}>
+        <p style={{fontSize:10,fontWeight:700,color:C.green,margin:"0 0 5px",textTransform:"uppercase"}}>Preview</p>
+        <p style={{fontSize:13,color:C.tx,margin:0}}>{prev}</p>
+      </div>
+      <SB t="Auto SMS" icon="⚡"/>
+      <label style={{display:"flex",alignItems:"center",gap:10,fontSize:13,cursor:"pointer"}}>
+        <input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)} style={{accentColor:C.amber,width:16,height:16}}/>
+        Enable Auto SMS 3 days before due date
+      </label>
+    </div>
+    <div style={{display:"flex",justifyContent:"flex-end"}}><Bt c="💾 Save SMS Settings" on={()=>onSave({smsApi:api,smsTpl:tpl,autoSms:auto})}/></div>
+  </div>;
+};
+
+const UserMgmt = ({users,onSave}) => {
+  const [show,setShow]=useState(false),[edit,setEdit]=useState(null);
+  const [f,setF]=useState({username:"",password:"",name:"",role:"staff",active:true});
+  const s=k=>e=>setF(p=>({...p,[k]:e.target.type==="checkbox"?e.target.checked:e.target.value}));
+  const openAdd=()=>{setF({username:"",password:"",name:"",role:"staff",active:true});setEdit(null);setShow(true);};
+  const openEdit=u=>{setF({...u});setEdit(u);setShow(true);};
+  const save=()=>{
+    if(!f.username||!f.password||!f.name){alert("All fields required.");return;}
+    onSave(edit?users.map(u=>u.id===edit.id?{...u,...f}:u):[...users,{...f,id:gid()}]);setShow(false);
+  };
+  return <div>
+    <div style={{display:"flex",justifyContent:"flex-end",marginBottom:11}}><Bt c="+ Add User" on={openAdd}/></div>
+    <TW><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+      <thead><tr>{[["Name"],["Username"],["Role","ct"],["Status","ct"],["Permissions"],["Actions"]].map(([h,a])=><TH key={h} c={h} ct={a==="ct"}/>)}</tr></thead>
+      <tbody>{users.map((u,i)=><tr key={u.id} className="tr" style={{background:i%2?C.str:C.white}}>
+        <TD c={u.name} bold/><TD c={u.username} mn/>
+        <TD c={<Bdg c={u.role} color={u.role==="admin"?"red":u.role==="manager"?"amber":u.role==="agent"?"blue":"green"}/>} ct/>
+        <TD c={<Bdg c={u.active?"Active":"Inactive"} color={u.active?"green":""}/>} ct/>
+        <TD c={<span style={{fontSize:10,color:C.txMt}}>{u.role==="admin"?"Full Access":u.role==="manager"?"View+Edit+Reports":u.role==="agent"?"Receipt Only":"View+Edit"}</span>}/>
+        <TD c={<div style={{display:"flex",gap:5}}><Bt c="Edit" on={()=>openEdit(u)} sm/>{u.id!=="u1"&&<Bt c="Del" on={()=>onSave(users.filter(x=>x.id!==u.id))} v="danger" sm/>}</div>}/>
+      </tr>)}</tbody>
+    </table></TW>
+    {show&&<Mo title={edit?"Edit User":"New User"} onClose={()=>setShow(false)} width={440}
+      footer={<><Bt c="Cancel" on={()=>setShow(false)} v="outline"/><Bt c="Save" on={save}/></>}>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px 15px"}}>
+        <Fd label="Full Name" span="2"><I v={f.name} on={s("name")} ph="Full name"/></Fd>
+        <Fd label="Username"><I v={f.username} on={s("username")} ph="Username"/></Fd>
+        <Fd label="Password"><I v={f.password} on={s("password")} type="password" ph="Password"/></Fd>
+        <Fd label="Role"><Sl v={f.role} on={s("role")} opts={ROLES}/></Fd>
+        <Fd label="Status"><label style={{display:"flex",alignItems:"center",gap:8,fontSize:12,cursor:"pointer",marginTop:6}}>
+          <input type="checkbox" checked={!!f.active} onChange={s("active")} style={{accentColor:C.amber,width:15,height:15}}/>Active Account
+        </label></Fd>
+      </div>
+    </Mo>}
+  </div>;
+};
+
+const Audit = ({logs}) => <TW>
+  <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+    <thead><tr>{[["Timestamp"],["Action","ct"],["Entity"],["Details"],["User"]].map(([h,a])=><TH key={h} c={h} ct={a==="ct"}/>)}</tr></thead>
+    <tbody>
+      {[...(logs||[])].reverse().map((l,i)=><tr key={l.id} className="tr" style={{background:i%2?C.str:C.white}}>
+        <TD c={new Date(l.ts).toLocaleString("en-IN")} sm mn/>
+        <TD c={<Bdg c={l.action} color={l.action==="DELETE"?"red":l.action==="PAYMENT"?"green":l.action==="SETTLEMENT"?"purple":l.action==="EDIT"?"amber":"blue"}/>} ct/>
+        <TD c={l.entity}/><TD c={l.details}/><TD c={l.user}/>
+      </tr>)}
+      {!(logs||[]).length&&<tr><td colSpan={5} style={{textAlign:"center",padding:32,color:C.txMt}}>No audit logs.</td></tr>}
+    </tbody>
+  </table>
+</TW>;
+
+const BackupPage = ({customers,expenses,users,settings,onRestore}) => {
+  const [txt,setTxt]=useState(""),[msg,setMsg]=useState(""),[tab,setTab]=useState("export");
+  const showMsg=m=>{setMsg(m);setTimeout(()=>setMsg(""),3500);};
+  const doExp=()=>{
+    const d=JSON.stringify({customers,expenses,users,settings,version:VER,exportedAt:new Date().toISOString()},null,2);
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([d],{type:"application/json"}));
+    a.download=`projectfree-backup-${tod()}.json`;a.click();showMsg("✅ Backup exported!");
+  };
+  const doImp=()=>{
+    try{
+      const d=JSON.parse(txt);
+      if(!d.customers){showMsg("❌ Invalid backup.");return;}
+      if(window.confirm(`Import ${d.customers.length} records?`)){onRestore(d);setTxt("");showMsg(`✅ Imported ${d.customers.length} customers.`);}
+    }catch{showMsg("❌ Invalid JSON.");}
+  };
+  const stats=[["Customers",customers.length,"blue"],["Payments",customers.reduce((s,c)=>s+(c.payments||[]).length,0),"green"],["Expenses",(expenses||[]).length,"red"],["Users",(users||[]).length,"amber"]];
+  return <div>
+    {msg&&<div style={{background:msg.startsWith("✅")?C.gLt:C.rLt,color:msg.startsWith("✅")?"#065F46":"#991B1B",padding:"10px 13px",borderRadius:8,marginBottom:13,fontWeight:700,fontSize:13}}>{msg}</div>}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:11,marginBottom:14}}>
+      {stats.map(([l,v,c])=><SC key={l} label={l} value={v} color={C[c]||C.blue}/>)}
+    </div>
+    <div style={{display:"flex",gap:9,marginBottom:0}}>
+      {["export","import"].map(t=><button key={t} onClick={()=>setTab(t)}
+        style={{padding:"7px 18px",border:`2px solid ${tab===t?C.amber:C.bdr}`,borderBottom:"none",
+          borderRadius:"8px 8px 0 0",background:tab===t?C.white:"#EBF0F6",fontWeight:700,fontSize:12,
+          cursor:"pointer",color:tab===t?C.amber:C.txMt,fontFamily:"inherit"}}>
+        {t==="export"?"📤 Export Backup":"📥 Import Backup"}
+      </button>)}
+    </div>
+    <div style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:"0 8px 8px 8px",padding:"18px 22px"}}>
+      {tab==="export"?(
+        <div>
+          <p style={{fontSize:13,color:C.txMt,marginBottom:14}}>Export all data as JSON. Store safely for disaster recovery.</p>
+          <Bt c="⬇️ Download Backup" on={doExp} v="success" sx={{padding:"9px 22px"}}/>
+        </div>
+      ):(
+        <div>
+          <p style={{fontSize:13,color:C.txMt,marginBottom:11}}>Paste JSON from a backup file to restore. Records will be merged.</p>
+          <I v={txt} on={e=>setTxt(e.target.value)} ph="Paste backup JSON here..." rows={7} sx={{marginBottom:11,fontFamily:"'IBM Plex Mono',monospace",fontSize:11}}/>
+          <Bt c="⬆️ Import & Restore" on={doImp} dis={!txt} v="success" sx={{padding:"9px 22px"}}/>
+        </div>
+      )}
+    </div>
+  </div>;
+};
+
+const TallyPage = () => <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"16px 20px"}}>
+  <SB t="Tally Updation / Integration" icon="📊"/>
+  <p style={{fontSize:13,color:C.txMt,marginBottom:14}}>Transfer accounting entries to Tally ERP 9 / TallyPrime.</p>
+  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"11px 18px",marginBottom:14}}>
+    <Fd label="Tally Server IP"><I ph="localhost"/></Fd>
+    <Fd label="Tally Port"><I ph="9000"/></Fd>
+    <Fd label="Company Name in Tally"><I ph="Exact company name in Tally"/></Fd>
+    <Fd label="Financial Year"><Sl v="2026-2027" opts={FY}/></Fd>
+  </div>
+  <div style={{display:"flex",gap:10}}>
+    <Bt c="🔗 Test Connection" v="info"/><Bt c="📤 Export to Tally" v="success"/><Bt c="📋 View Log" v="secondary"/>
+  </div>
+  <div style={{background:"#FFF7ED",border:"1px solid #FED7AA",borderRadius:8,padding:"11px 14px",marginTop:14}}>
+    <p style={{fontSize:12,fontWeight:700,color:"#92400E",margin:"0 0 4px"}}>⚠ Note</p>
+    <p style={{fontSize:12,color:"#92400E",margin:0}}>Ensure Tally is open with Tally Gateway Server running on port 9000 before transferring data.</p>
+  </div>
+</div>;
+
+const MstrPage = ({title,items,onSave}) => {
+  const [v,setV]=useState(""),[list,setList]=useState(items||[]);
+  const add=()=>{if(!v.trim())return;const n=[...list,{id:gid(),name:v.trim()}];setList(n);onSave(n);setV("");};
+  const del=id=>{const n=list.filter(x=>x.id!==id);setList(n);onSave(n);};
+  return <div>
+    <div style={{display:"flex",gap:9,marginBottom:14}}>
+      <I v={v} on={e=>setV(e.target.value)} ph={`New ${title}...`} sx={{width:300}}
+        onKeyDown={e=>e.key==="Enter"&&add()}/>
+      <Bt c={`+ Add`} on={add}/>
+    </div>
+    <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+      {list.map(i=><div key={i.id} style={{background:C.white,border:`1px solid ${C.bdr}`,borderRadius:6,
+        padding:"5px 12px",fontSize:12,display:"flex",alignItems:"center",gap:8,fontWeight:600}}>
+        {i.name}
+        <button onClick={()=>del(i.id)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:15,lineHeight:1}}>×</button>
+      </div>)}
+      {!list.length&&<p style={{color:C.txMt,fontSize:12}}>No {title.toLowerCase()} entries.</p>}
+    </div>
+  </div>;
+};
+
+const Placeholder = ({icon,title,desc}) => <div style={{textAlign:"center",padding:"60px 0",background:C.white,
+  borderRadius:8,border:`2px dashed ${C.bdr}`}}>
+  <p style={{fontSize:38,marginBottom:11}}>{icon}</p>
+  <p style={{fontWeight:700,fontSize:14,color:C.tx}}>{title}</p>
+  <p style={{fontSize:12,color:C.txMt,marginTop:7}}>{desc}</p>
+</div>;
+
+/* ═══════════════════════════════════════════════════════════════
+   ROOT APP
+═══════════════════════════════════════════════════════════════ */
 export default function App() {
-  const [user, setUser] = useState(null);
-  const [page, setPage] = useState("dashboard");
-  const [customers, setCustomers] = useState([]);
-  const [customerModal, setCustomerModal] = useState(null); // null | "new" | customer obj
-  const [billingTarget, setBillingTarget] = useState(null);
-  const [loaded, setLoaded] = useState(false);
-  const { load, save } = useStorage();
+  const [user,setUser]=useState(null);
+  const [page,setPage]=useState("dashboard");
+  const [custs,setCusts]=useState([]);
+  const [expenses,setExp]=useState([]);
+  const [users,setUsers]=useState(SEED_USERS);
+  const [settings,setSett]=useState(DEF_SETTINGS);
+  const [logs,setLogs]=useState([]);
+  const [mArea,setMA]=useState([]),[mModel,setMM]=useState([]),[mAgent,setMAg]=useState([]);
+  const [loaded,setLoaded]=useState(false);
+  const [showCalc,setShowCalc]=useState(false);
+  const [custModal,setCustModal]=useState(null);
+  const [duesModal,setDuesModal]=useState(null);
+  const [rcptInit,setRcptInit]=useState(null);
 
-  useEffect(() => {
-    load("pf_customers").then(data => {
-      if (data) setCustomers(data);
-      setLoaded(true);
-    });
-  }, []);
+  useEffect(()=>{
+    Promise.all([DB.get("pff_c"),DB.get("pff_e"),DB.get("pff_u"),DB.get("pff_s"),DB.get("pff_l"),DB.get("pff_ma"),DB.get("pff_mm"),DB.get("pff_mag")])
+      .then(([c,e,u,s,l,ma,mm,mag])=>{
+        if(c)setCusts(c);if(e)setExp(e);if(u)setUsers(u);if(s)setSett(s);
+        if(l)setLogs(l);if(ma)setMA(ma);if(mm)setMM(mm);if(mag)setMAg(mag);
+        setLoaded(true);
+      });
+  },[]);
+  useEffect(()=>{if(loaded)DB.set("pff_c",custs);},[custs,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_e",expenses);},[expenses,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_u",users);},[users,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_s",settings);},[settings,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_l",logs);},[logs,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_ma",mArea);},[mArea,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_mm",mModel);},[mModel,loaded]);
+  useEffect(()=>{if(loaded)DB.set("pff_mag",mAgent);},[mAgent,loaded]);
 
-  useEffect(() => {
-    if (loaded) save("pf_customers", customers);
-  }, [customers, loaded]);
+  /* Keyboard shortcuts */
+  useEffect(()=>{
+    const h=e=>{
+      if(e.ctrlKey&&e.key==="F12"){e.preventDefault();setShowCalc(c=>!c);return;}
+      if(e.ctrlKey)return;
+      const map={F2:"rpt_search",F7:"hp_ledger",F8:"ft_history",F10:"acc_cash"};
+      if(map[e.key]){e.preventDefault();setPage(map[e.key]);}
+    };
+    window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);
+  },[]);
 
-  const saveCustomer = (c) => {
-    setCustomers(prev => {
-      const idx = prev.findIndex(x => x.id === c.id);
-      if (idx >= 0) { const n = [...prev]; n[idx] = c; return n; }
-      return [...prev, c];
-    });
-    setCustomerModal(null);
+  const addLog=useCallback(entry=>{
+    setLogs(prev=>[...prev.slice(-999),{...entry,id:gid(),ts:new Date().toISOString(),user:user?.name||"System"}]);
+  },[user]);
+
+  const saveCust=useCallback(c=>{
+    setCusts(prev=>{const i=prev.findIndex(x=>x.id===c.id);if(i>=0){const n=[...prev];n[i]=c;return n;}return[...prev,c];});
+    addLog({action:c.id?"EDIT":"ADD",entity:"Customer",entityId:c.id||"new",details:`${c.customerName} (${c.hpNumber})`});
+    setCustModal(null);
+  },[addLog]);
+  const delCust=useCallback(id=>{const c=custs.find(x=>x.id===id);setCusts(prev=>prev.filter(x=>x.id!==id));addLog({action:"DELETE",entity:"Customer",entityId:id,details:`${c?.customerName} (${c?.hpNumber})`});},[custs,addLog]);
+  const updCust=useCallback(c=>setCusts(prev=>prev.map(x=>x.id===c.id?c:x)),[]);
+  const nextHp=useMemo(()=>{const nums=custs.map(c=>parseInt((c.hpNumber||"").replace(/\D/g,""))||0);return(settings?.company?.hpPrefix||"A")+String((nums.length?Math.max(...nums):0)+1).padStart(3,"0");},[custs,settings]);
+
+  const openRcpt=useCallback(c=>{setRcptInit(c);setPage("hp_receipt");},[]);
+  const openEdit=useCallback(c=>{setCustModal(c);setPage("hp_ledger");},[]);
+
+  const getPage=()=>{
+    if(page==="dashboard") return <Dashboard customers={custs} expenses={expenses} setPage={setPage}/>;
+    if(page==="hp_ledger") return <HpLedger customers={custs} settings={settings} onAdd={hp=>setCustModal({...emptyC(),hpNumber:hp})} onEdit={setCustModal} onDel={delCust} onReceipt={openRcpt} onDues={c=>setDuesModal(c)}/>;
+    if(page==="hp_receipt") return <HpReceipt customers={custs} onUpdate={updCust} settings={settings} addLog={addLog} user={user} initCust={rcptInit}/>;
+    if(page==="settlement") return <Settlement customers={custs} onUpdate={updCust} addLog={addLog}/>;
+    if(page==="reloan") return <Placeholder icon="🔁" title="Re-Loan Module" desc="Re-finance existing customers with previous history & carry-forward balance."/>;
+    if(page==="documents") return <div style={{background:C.white,borderRadius:8,border:`1px solid ${C.bdr}`,padding:"16px 18px"}}><SB t="Document Management" icon="📂"/><p style={{fontSize:13,color:C.txMt,marginBottom:14}}>Upload and manage customer documents.</p><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:11}}>{"Aadhaar,PAN Card,RC Book,Insurance,Guarantor Proof,Customer Photo,Vehicle Photo,Address Proof".split(",").map(d=><div key={d} style={{border:`2px dashed ${C.bdr}`,borderRadius:8,padding:"18px 10px",textAlign:"center",cursor:"pointer"}}><p style={{fontSize:24,margin:"0 0 5px"}}>📄</p><p style={{fontSize:11,fontWeight:600}}>{d}</p><p style={{fontSize:10,color:C.txMt}}>Upload</p></div>)}</div></div>;
+    if(page==="voucher") return <Placeholder icon="📄" title="Voucher Entry" desc="Manual journal vouchers for accounting entries."/>;
+    if(page==="postdt") return <Placeholder icon="🗓" title="Post-Dated Cheque" desc="Track post-dated cheques from customers."/>;
+    if(page==="cheque_ret") return <Placeholder icon="↩️" title="Cheque Return" desc="Manage returned/bounced cheques."/>;
+    if(page==="mst_model") return <MstrPage title="Vehicle Model" items={mModel} onSave={setMM}/>;
+    if(page==="mst_area") return <MstrPage title="Area" items={mArea} onSave={setMA}/>;
+    if(page==="mst_broker") return <MstrPage title="Broker" items={[]} onSave={()=>{}}/>;
+    if(page==="mst_agent") return <MstrPage title="Agent" items={mAgent} onSave={setMAg}/>;
+    if(page==="mst_rto") return <MstrPage title="RTO" items={[]} onSave={()=>{}}/>;
+    if(page==="mst_insurer") return <MstrPage title="Insurance Company" items={[]} onSave={()=>{}}/>;
+    if(page==="mst_dealer") return <MstrPage title="Dealer" items={[]} onSave={()=>{}}/>;
+    if(page==="rpt_due") return <DueRpt customers={custs}/>;
+    if(page==="rpt_party") return <CollRpt customers={custs}/>;
+    if(page==="rpt_cust_hist") return <CollRpt customers={custs}/>;
+    if(page==="rpt_demand") return <DueRpt customers={custs}/>;
+    if(page==="rpt_collection") return <CollRpt customers={custs}/>;
+    if(page==="rpt_outstanding") return <DueRpt customers={custs}/>;
+    if(page==="rpt_pnl") return <PnLRpt customers={custs} expenses={expenses}/>;
+    if(page==="rpt_search") return <SearchRpt customers={custs} onReceipt={openRcpt} onEdit={openEdit}/>;
+    if(page==="acc_cash") return <CashBook customers={custs} expenses={expenses}/>;
+    if(page==="acc_day") return <CollRpt customers={custs}/>;
+    if(page==="acc_ledger") return <SearchRpt customers={custs} onReceipt={openRcpt} onEdit={openEdit}/>;
+    if(page==="acc_expense") return <ExpenseEntry expenses={expenses} onAdd={e=>setExp(p=>[...p,e])} onDel={id=>setExp(p=>p.filter(x=>x.id!==id))}/>;
+    if(page==="ft_setup"||page==="ft_voucher_setup") return <GenSetup settings={settings} onSave={s=>{setSett(s);addLog({action:"EDIT",entity:"Settings",entityId:"s",details:"Settings updated"});}}/>;
+    if(page==="ft_sms"||page==="ft_autosms") return <SmsPage settings={settings} onSave={s=>setSett(p=>({...p,...s}))}/>;
+    if(page==="ft_users") return <UserMgmt users={users} onSave={setUsers}/>;
+    if(page==="ft_history") return <Audit logs={logs}/>;
+    if(page==="ft_tally") return <TallyPage/>;
+    if(page==="ft_calc") return <div style={{textAlign:"center",padding:"40px 0",color:C.txMt}}><p style={{fontSize:38}}>🖩</p><p style={{fontWeight:700,fontSize:14}}>Built-in Calculator</p><p style={{fontSize:12,marginTop:8}}>Press <strong>Ctrl+F12</strong> anywhere to open the floating calculator.<br/>Or click the 🖩 button in the sidebar footer.</p></div>;
+    if(page==="ft_backup") return <BackupPage customers={custs} expenses={expenses} users={users} settings={settings}
+      onRestore={d=>{if(d.customers)setCusts(p=>{const m=[...p];d.customers.forEach(c=>{if(!m.find(x=>x.id===c.id))m.push(c);});return m;});if(d.expenses)setExp(d.expenses);if(d.settings)setSett(d.settings);}}/>;
+    return <Dashboard customers={custs} expenses={expenses} setPage={setPage}/>;
   };
 
-  const deleteCustomer = (id) => setCustomers(prev => prev.filter(c => c.id !== id));
-
-  const updateCustomer = (c) => setCustomers(prev => { const n = [...prev]; const i = n.findIndex(x => x.id === c.id); if (i >= 0) n[i] = c; return n; });
-
-  const restoreData = (imported) => {
-    const merged = [...customers];
-    imported.forEach(ic => { if (!merged.find(c => c.id === ic.id)) merged.push(ic); });
-    setCustomers(merged);
-  };
-
-  const handleBill = (c) => { setBillingTarget(c); setPage("billing"); };
-
-  if (!user) return <LoginScreen onLogin={setUser} />;
-
-  const sections = [
-    { key: "main", label: "Main" },
-    { key: "reports", label: "Analytics" },
-    { key: "system", label: "System" },
-  ];
+  if(!loaded) return <div style={{display:"flex",alignItems:"center",justifyContent:"center",minHeight:"100vh",fontFamily:"'IBM Plex Sans',sans-serif",color:C.txMt,flexDirection:"column",gap:12}}><span style={{fontSize:32}}>🏦</span><span style={{fontSize:14,fontWeight:700}}>Loading {APP}…</span></div>;
+  if(!user) return <Login onLogin={setUser} co={settings?.company}/>;
 
   return (
     <>
-      <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-      <div style={S.app}>
-        {/* Sidebar */}
-        <aside style={S.sidebar}>
-          <div style={S.sidebarHeader}>
-            <p style={S.logo}>ProjectFree</p>
-            <p style={S.logoSub}>Vehicle Finance System</p>
-          </div>
-          {sections.map(sec => (
-            <div key={sec.key} style={S.navSection}>
-              <p style={S.navLabel}>{sec.label}</p>
-              {NAV.filter(n => n.section === sec.key).map(n => (
-                <button key={n.id} style={S.navBtn(page === n.id)} onClick={() => setPage(n.id)}>
-                  <span>{n.icon}</span> {n.label}
-                </button>
-              ))}
-            </div>
-          ))}
-          <div style={{ marginTop: "auto", padding: "16px", borderTop: "1px solid rgba(255,255,255,0.07)" }}>
-            <p style={{ color: "rgba(255,255,255,0.5)", fontSize: 12, margin: "0 0 4px" }}>{user.name}</p>
-            <p style={{ color: "rgba(255,255,255,0.25)", fontSize: 11, margin: "0 0 10px" }}>{user.role === "admin" ? "Administrator" : "Finance Staff"}</p>
-            <button style={{ ...S.btnSm("danger"), width: "100%", padding: "8px" }} onClick={() => setUser(null)}>Sign Out</button>
-          </div>
-        </aside>
-
-        {/* Main */}
-        <main style={S.main}>
-          <header style={S.topbar}>
-            <h1 style={S.pageTitle}>{PAGE_TITLES[page]}</h1>
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <span style={{ fontSize: 12, color: "#6B7280" }}>{new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}</span>
-              <span style={{ ...S.badge(user.role === "admin" ? "amber" : "green"), textTransform: "capitalize" }}>{user.role}</span>
-            </div>
-          </header>
-          <div style={S.content}>
-            {page === "dashboard" && <Dashboard customers={customers} />}
-            {page === "customers" && (
-              <CustomersPage customers={customers}
-                onAdd={() => setCustomerModal("new")}
-                onEdit={c => setCustomerModal(c)}
-                onDelete={deleteCustomer}
-                onBill={handleBill}
-              />
-            )}
-            {page === "billing" && <BillingPage customers={customers} onUpdateCustomer={updateCustomer} currentUser={user} />}
-            {page === "reports" && <ReportsPage customers={customers} />}
-            {page === "settings" && <SettingsPage customers={customers} onRestore={restoreData} />}
-          </div>
-        </main>
+      <style>{GCS}</style>
+      <div style={{display:"flex",height:"100vh",overflow:"hidden",background:C.bg,fontFamily:"'IBM Plex Sans',sans-serif"}}>
+        <Sidebar page={page} setPage={p=>{setPage(p);if(p!=="hp_receipt")setRcptInit(null);}} user={user} onLogout={()=>setUser(null)} onCalc={()=>setShowCalc(c=>!c)}/>
+        <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+          <Topbar page={page} co={settings?.company} user={user}/>
+          <div style={{flex:1,overflowY:"auto",padding:14}}>{getPage()}</div>
+        </div>
       </div>
-
-      {customerModal && (
-        <CustomerModal
-          customer={customerModal === "new" ? null : customerModal}
-          onSave={saveCustomer}
-          onClose={() => setCustomerModal(null)}
-        />
-      )}
+      {custModal&&<CustForm cust={custModal?.id?custModal:null} nextHp={custModal?.hpNumber||nextHp} onSave={saveCust} onClose={()=>setCustModal(null)}/>}
+      {duesModal&&<DueSched cust={duesModal} onClose={()=>setDuesModal(null)}/>}
+      {showCalc&&<Calc onClose={()=>setShowCalc(false)}/>}
     </>
   );
 }
