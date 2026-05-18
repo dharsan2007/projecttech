@@ -1621,7 +1621,7 @@ export default function App() {
           <Topbar page={page} co={settings?.company} user={user}/>
           <div style={{flex:1,overflowY:"auto",padding:14}}>{getPage()}</div>
         </div>
-      </div>
+    </div>
       {custModal&&<CustForm cust={custModal?.id?custModal:null} nextHp={custModal?.hpNumber||nextHp} onSave={saveCust} onClose={()=>setCustModal(null)}/>}
       {duesModal&&<DueSched cust={duesModal} onClose={()=>setDuesModal(null)}/>}
       {showCalc&&<Calc onClose={()=>setShowCalc(false)}/>}
