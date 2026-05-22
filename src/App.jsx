@@ -261,11 +261,11 @@ const Login = ({onLogin,co}) => {
 const NAV_TREE = [
   {key:"entry",icon:"📋",label:"Entry",items:[
     {id:"hp_ledger",label:"Hp Ledger",sc:"F7"},
-    {id:"hp_receipt",label:"Hp Receipt",sc:""},
+    {id:"hp_receipt",label:"Hp Receipt",sc:"F5"},
     {id:"hl_payment",label:"HL Payment",sc:"F11"},
     {id:"settlement",label:"Settlement",sc:"F6"},
     {id:"reloan",label:"Re-Loan",sc:"Ctrl+F11"},
-    {id:"documents",label:"Documents",sc:"Ctrl+F12"},
+    {id:"documents",label:"Documents",sc:""},
     {id:"voucher",label:"Voucher",sc:"F9"},
     {id:"postdt",label:"PostDt Cheque",sc:""},
     {id:"seizing",label:"Seizing",sc:""},
@@ -279,7 +279,7 @@ const NAV_TREE = [
   ]},
   {key:"report",icon:"📊",label:"Report",items:[
     {id:"rpt_due",label:"Current Due List",sc:""},{id:"rpt_party",label:"Party Summary",sc:""},
-    {id:"rpt_hist",label:"Cust History",sc:"F8"},{id:"rpt_demand",label:"Demand Statement",sc:""},
+    {id:"rpt_hist",label:"HP Party History",sc:"F8"},{id:"rpt_demand",label:"Demand Statement",sc:""},
     {id:"rpt_due_analyze",label:"Due Analyze",sc:""},{id:"rpt_collection",label:"Hp And Collection",sc:""},
     {id:"rpt_outstanding",label:"Outstanding",sc:""},{id:"rpt_rcvd",label:"Rcvd Income",sc:""},
     {id:"rpt_interest",label:"Interest Summary",sc:""},{id:"rpt_pnl",label:"Profit & Loss",sc:""},
@@ -298,6 +298,14 @@ const NAV_TREE = [
   ]},
 ];
 const ALL_PAGES = Object.fromEntries(NAV_TREE.flatMap(s=>s.items.map(i=>[i.id,i.label])));
+// Override display labels for specific pages
+const PAGE_DISPLAY = {...Object.fromEntries(NAV_TREE.flatMap(s=>s.items.map(i=>[i.id,i.label]))),
+  "rpt_hist":"HP Party History — F8",
+  "hp_receipt":"HP Receipt Creation — F5",
+  "settlement":"Settlement Creation — F6",
+  "rpt_search":"Search Customer — F2",
+  "hp_ledger":"HP Ledger — F7",
+};
 
 const Sidebar = ({page,setPage,user,onLogout,onCalc}) => {
   const [open,setOpen] = useState({entry:true});
@@ -363,20 +371,52 @@ const Sidebar = ({page,setPage,user,onLogout,onCalc}) => {
   );
 };
 
-const Topbar = ({page,co,user}) => (
-  <header style={{background:C.hdr,padding:"0 15px",height:43,display:"flex",alignItems:"center",
-    justifyContent:"space-between",flexShrink:0,boxShadow:"0 2px 10px rgba(0,0,0,.3)"}}>
-    <div style={{display:"flex",alignItems:"center",gap:10}}>
-      <span style={{color:"#fff",fontWeight:700,fontSize:13}}>{co?.name||APP}</span>
-      {co?.branch&&<span style={{color:C.hdrS,fontSize:11,padding:"2px 7px",background:"rgba(255,255,255,.1)",borderRadius:4}}>{co.branch}</span>}
-      <span style={{color:C.hdrS,fontSize:11}}>&rsaquo; {ALL_PAGES[page]||page==="dashboard"?"Dashboard":page}</span>
+/* Keyboard shortcut pill */
+const KPill = ({sc,label,active,on}) => (
+  <button onClick={on} title={`${label} (${sc})`}
+    style={{display:"flex",alignItems:"center",gap:4,background:active?"rgba(255,255,255,.22)":"rgba(255,255,255,.08)",
+      border:`1px solid ${active?"rgba(255,255,255,.4)":"rgba(255,255,255,.15)"}`,borderRadius:4,
+      padding:"2px 8px",cursor:"pointer",fontFamily:"inherit"}}>
+    <span style={{background:"rgba(0,0,0,.35)",color:"#FFD600",fontWeight:800,fontSize:9,
+      padding:"1px 5px",borderRadius:3,fontFamily:"'IBM Plex Mono',monospace"}}>{sc}</span>
+    <span style={{color:active?"#fff":"rgba(255,255,255,.65)",fontSize:10,fontWeight:active?700:400}}>{label}</span>
+  </button>
+);
+
+const Topbar = ({page,co,user,setPage}) => (
+  <div style={{flexShrink:0}}>
+    {/* Main header bar */}
+    <header style={{background:C.hdr,padding:"0 15px",height:42,display:"flex",alignItems:"center",
+      justifyContent:"space-between",boxShadow:"0 2px 10px rgba(0,0,0,.3)"}}>
+      <div style={{display:"flex",alignItems:"center",gap:10}}>
+        <span style={{color:"#fff",fontWeight:700,fontSize:13}}>{co?.name||APP}</span>
+        {co?.branch&&<span style={{color:C.hdrS,fontSize:11,padding:"2px 7px",background:"rgba(255,255,255,.1)",borderRadius:4}}>{co.branch}</span>}
+        <span style={{color:C.hdrS,fontSize:11}}>&rsaquo; {PAGE_DISPLAY[page]||ALL_PAGES[page]||page==="dashboard"?"Dashboard":page}</span>
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:12}}>
+        <span style={{color:C.hdrS,fontSize:10,fontFamily:"'IBM Plex Mono',monospace"}}>{new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})}</span>
+        <span style={{color:C.hdrT,fontSize:11,fontWeight:600}}>{user.name}</span>
+        <Bdg c={user.role} color={user.role==="admin"?"red":user.role==="manager"?"amber":user.role==="agent"?"blue":"green"}/>
+      </div>
+    </header>
+    {/* Shortcut bar — matches Express Finance System toolbar */}
+    <div style={{background:"#1B4D28",borderBottom:"1px solid rgba(255,255,255,.12)",
+      padding:"4px 14px",display:"flex",gap:5,alignItems:"center",flexWrap:"wrap"}}>
+      <KPill sc="F7" label="HP Ledger"  active={page==="hp_ledger"}    on={()=>setPage("hp_ledger")}/>
+      <KPill sc="F5" label="HP Receipt" active={page==="hp_receipt"}   on={()=>setPage("hp_receipt")}/>
+      <KPill sc="F6" label="Settlement" active={page==="settlement"}   on={()=>setPage("settlement")}/>
+      <KPill sc="F8" label="HP History" active={page==="rpt_hist"}     on={()=>setPage("rpt_hist")}/>
+      <KPill sc="F2" label="Search"     active={page==="rpt_search"}   on={()=>setPage("rpt_search")}/>
+      <KPill sc="F9" label="Voucher"    active={page==="voucher"}      on={()=>setPage("voucher")}/>
+      <KPill sc="F10" label="Cash Book" active={page==="acc_cash"}     on={()=>setPage("acc_cash")}/>
+      <KPill sc="F11" label="HL Pymt"   active={page==="hl_payment"}   on={()=>setPage("hl_payment")}/>
+      <span style={{color:"rgba(255,255,255,.2)",fontSize:10,margin:"0 2px"}}>|</span>
+      <KPill sc="Ctrl+F12" label="Calculator" active={false} on={()=>{}}/>
+      <div style={{marginLeft:"auto",color:"rgba(255,255,255,.35)",fontSize:9,fontFamily:"'IBM Plex Mono',monospace"}}>
+        Admin · {new Date().toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})}
+      </div>
     </div>
-    <div style={{display:"flex",alignItems:"center",gap:12}}>
-      <span style={{color:C.hdrS,fontSize:10,fontFamily:"'IBM Plex Mono',monospace"}}>{new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})}</span>
-      <span style={{color:C.hdrT,fontSize:11,fontWeight:600}}>{user.name}</span>
-      <Bdg c={user.role} color={user.role==="admin"?"red":user.role==="manager"?"amber":user.role==="agent"?"blue":"green"}/>
-    </div>
-  </header>
+  </div>
 );
 
 /* ═══════════════════════════════════════════════════════
@@ -777,11 +817,11 @@ const HpLedger = ({customers,onAdd,onEdit,onDel,onReceipt,onSettle,onHistory,onD
                 <TD c={ldd>0?<Bdg c={`${ldd}d`} color="red"/>:<Bdg c="OK" color="green"/>} ct/>
                 <TD c={<Bdg c={c.status} color={c.status==="active"?"green":c.status==="closed"?"":"red"}/>} ct/>
                 <TD c={<div style={{display:"flex",gap:3}}>
-                  <Bt c="Rcpt" on={()=>onReceipt(c)} v="primary" sm title="Receipt F5"/>
+                  <Bt c="Rcpt F5" on={()=>onReceipt(c)} v="primary" sm title="HP Receipt (F5)"/>
                   <Bt c="Dues" on={()=>onDues(c)} v="info" sm/>
-                  <Bt c="Stl" on={()=>onSettle(c)} v="purple" sm title="Settlement F6"/>
-                  <Bt c="✏" on={()=>onEdit(c)} v="secondary" sm title="Alter F4"/>
-                  <Bt c="Hst" on={()=>onHistory(c)} v="secondary" sm title="History F8"/>
+                  <Bt c="Stl F6" on={()=>onSettle(c)} v="purple" sm title="Settlement (F6)"/>
+                  <Bt c="✏ F4" on={()=>onEdit(c)} v="secondary" sm title="Alter (F4)"/>
+                  <Bt c="Hist F8" on={()=>onHistory(c)} v="secondary" sm title="HP Party History (F8)"/>
                   <Bt c="🗑" on={()=>{if(window.confirm("Delete?"))onDel(c.id);}} v="danger" sm/>
                 </div>}/>
               </tr>;
@@ -831,7 +871,7 @@ const CustomerSearch = ({customers,onNew,onEdit,onReceipt,onSettle,onReloan,onHi
     {label:"Receipt",sc:"F5",on:()=>{if(results.length===1)onReceipt(results[0]);}},
     {label:"Settlement",sc:"F6",on:()=>{if(results.length===1)onSettle(results[0]);}},
     {label:"Reloan",sc:"Ctrl+F11",on:()=>{},},
-    {label:"Documents",sc:"Ctrl+F12",on:()=>setPage("documents")},
+    {label:"Documents",sc:"",on:()=>setPage("documents")},
     {label:"HL Pymt",sc:"F11",on:()=>setPage("hl_payment")},
     {label:"RTO",sc:"F12",on:()=>{}},
     {label:"Voucher",sc:"F9",on:()=>setPage("voucher")},
@@ -1422,55 +1462,151 @@ const Settlement = ({customers,onUpdate,addLog,initCust}) => {
 };
 
 /* ═══════════════════════════════════════════════════════
-   HP PARTY HISTORY — matches Image 5 & 8
+   HP PARTY HISTORY — F8
+   Exactly matches screenshot: dark blue title, tan bg,
+   A/c No (dark blue input), Regn No, Name fields,
+   full payment history table below
 ═══════════════════════════════════════════════════════ */
 const HpPartyHistory = ({customers,initCust}) => {
-  const [acNo,setAcNo]=useState(initCust?.acNo||""),[sel,setSel]=useState(initCust||null);
-  const doSearch=()=>{const f=customers.find(c=>(c.acNo||c.hpNumber)?.toLowerCase()===acNo.toLowerCase()||c.customerName?.toLowerCase().includes(acNo.toLowerCase()));if(f)setSel(f);};
-  const allPay=sel?(sel.payments||[]).map(p=>({...p,type:"Payment"})):[];
+  const [acNo,setAcNo]=useState(initCust?.acNo||initCust?.hpNumber||"");
+  const [sel,setSel]=useState(initCust||null);
+  const [sRes,setSRes]=useState([]);
+
+  useEffect(()=>{
+    if(!acNo||sel){setSRes([]);return;}
+    const q=acNo.toLowerCase();
+    setSRes(customers.filter(c=>(c.acNo||c.hpNumber||"").toLowerCase().includes(q)||c.customerName?.toLowerCase().includes(q)).slice(0,6));
+  },[acNo,sel,customers]);
+
+  const pick=c=>{setSel(c);setAcNo(c.acNo||c.hpNumber||"");setSRes([]);};
+  const clear=()=>{setSel(null);setAcNo("");setSRes([]);};
+  const allPay=sel?(sel.payments||[]).map((p,i)=>({...p,idx:i+1})):[];
+  const totColl=allPay.reduce((s,p)=>s+Number(p.amount||0),0);
+
   return (
     <div>
-      <div style={{background:C.rcHdr,borderRadius:"7px 7px 0 0",padding:"8px 16px",textAlign:"center"}}>
-        <span style={{color:"#fff",fontWeight:700,fontSize:14}}>HP Party History</span>
-      </div>
-      <div style={{background:"#C5D4A8",border:`2px solid ${C.rcBdr}`,borderTop:"none",borderRadius:"0 0 7px 7px",padding:"14px 16px",marginBottom:13}}>
-        <div style={{display:"grid",gridTemplateColumns:"80px auto 1fr",gap:"8px 10px",alignItems:"center",maxWidth:600}}>
-          <span style={{fontSize:12,fontWeight:600}}>A/c No :</span>
-          <Inp v={acNo} on={e=>setAcNo(e.target.value)} ph="Account number" sx={{fontFamily:"'IBM Plex Mono',monospace",fontWeight:700,background:"#1A3A6E",color:"#fff"}}/>
-          <Bt c="Search" on={doSearch} v="success" sm/>
-          <span style={{fontSize:12,fontWeight:600}}>Regn No :</span>
-          <Inp v={sel?.regNumber||""} ro/>
-          <span/>
-          <span style={{fontSize:12,fontWeight:600}}>Name :</span>
-          <Inp v={sel?.customerName||""} ro sx={{gridColumn:"span 2",fontWeight:700}}/>
+      {/* Panel matching screenshot exactly */}
+      <div style={{border:`2px solid #3A5A9E`,borderRadius:7,overflow:"visible",marginBottom:13,maxWidth:860,position:"relative"}}>
+        {/* Title bar — dark navy blue like screenshot */}
+        <div style={{background:"#1B3A6C",padding:"9px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{color:"#fff",fontWeight:700,fontSize:15,fontFamily:"'IBM Plex Mono',monospace",letterSpacing:"0.04em"}}>HP Party History</span>
+          <span style={{color:"rgba(255,255,255,.4)",fontSize:11,fontFamily:"'IBM Plex Mono',monospace"}}>F8 · {new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"2-digit",year:"numeric"})}</span>
+        </div>
+        {/* Fields area — tan/olive background matching screenshot */}
+        <div style={{background:"#C8C89A",padding:"16px 24px 18px",position:"relative"}}>
+          <div style={{display:"grid",gridTemplateColumns:"90px 14px 1fr",rowGap:10,alignItems:"center",maxWidth:700}}>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>A/c No</span>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>:</span>
+            <div style={{position:"relative"}}>
+              <Inp v={acNo} on={e=>{setAcNo(e.target.value);setSel(null);}}
+                ph="Enter A/c No or customer name..."
+                sx={{background:"#1B3A6C",color:"#fff",fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",
+                  border:"2px solid #3A5A9E",fontSize:13,letterSpacing:"0.05em"}}/>
+              {sRes.length>0&&(
+                <div style={{position:"absolute",top:"100%",left:0,right:0,background:C.white,
+                  border:`1px solid ${C.bdr}`,borderRadius:"0 0 6px 6px",zIndex:200,
+                  boxShadow:"0 6px 20px rgba(0,0,0,.2)"}}>
+                  {sRes.map(c=>(
+                    <div key={c.id} onClick={()=>pick(c)}
+                      style={{padding:"8px 12px",cursor:"pointer",borderBottom:"1px solid #EEF2F7",
+                        display:"flex",justifyContent:"space-between"}}
+                      onMouseEnter={e=>e.currentTarget.style.background=C.hov}
+                      onMouseLeave={e=>e.currentTarget.style.background=C.white}>
+                      <div>
+                        <p style={{margin:0,fontWeight:700,fontSize:12}}>{c.customerName}
+                          <span style={{color:C.amber,marginLeft:8,fontFamily:"'IBM Plex Mono',monospace"}}>#{c.acNo||c.hpNumber}</span></p>
+                        <p style={{margin:0,fontSize:10,color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{c.regNumber||"—"} · {c.mobile}</p>
+                      </div>
+                      <Bdg c={c.status} color={c.status==="active"?"green":"red"}/>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>Regn No</span>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>:</span>
+            <Inp v={sel?.regNumber||""} ro
+              sx={{background:"rgba(255,255,255,.55)",fontFamily:"'IBM Plex Mono',monospace"}}/>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>Name</span>
+            <span style={{fontSize:13,fontWeight:600,color:"#1A2A1A"}}>:</span>
+            <Inp v={sel?.customerName||""} ro
+              sx={{background:"rgba(255,255,255,.55)",fontWeight:700,width:"100%"}}/>
+          </div>
+          {sel&&(
+            <Bt c="✕ Clear" on={clear} v="secondary" sm
+              sx={{position:"absolute",top:16,right:16,fontSize:10}}/>
+          )}
         </div>
       </div>
+
       {sel&&(
-        <TW>
-          <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
-            <thead><tr>
-              {["#","Receipt No","Date","Amount","Mode","EMI","Late Fine","Collector","Remarks"].map(h=>(
-                <TH key={h} c={h} r={["Amount","EMI","Late Fine"].includes(h)}/>
-              ))}
-            </tr></thead>
-            <tbody>
-              {allPay.length?allPay.map((p,i)=>(
-                <tr key={p.id} className="tr" style={{background:i%2?C.str:C.white}}>
-                  <TD c={i+1} ct mn/>
-                  <TD c={<span style={{color:C.amber,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{p.rcptNo}</span>}/>
-                  <TD c={fmtD(p.date)}/><TD c={<span style={{color:C.green,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(p.amount)}</span>} r/>
-                  <TD c={<Bdg c={p.mode||"Cash"} color="blue"/>}/>
-                  <TD c={fmtN(p.emiAmount)} r mn/><TD c={p.lateCharge>0?<span style={{color:C.red}}>{fmtN(p.lateCharge)}</span>:"—"} r mn/>
-                  <TD c={p.collector}/><TD c={p.remarks||"—"} sm/>
+        <>
+          {/* Summary stats bar */}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:13}}>
+            <SC label="Total Receipts"   value={allPay.length}                     color={C.blue}/>
+            <SC label="Total Collected"  value={fmt(totColl)}                      color={C.green}/>
+            <SC label="HP / Loan Amt"    value={fmt(sel.hpAmt||sel.loanAmount)}    color="#7C3AED"/>
+            <SC label="Next Due Date"    value={fmtD(sel.nextDueDate)}             color={ld(sel.nextDueDate)>0?C.red:C.amber}/>
+            <SC label="Account Status"   value={sel.status}
+              color={sel.status==="active"?C.green:sel.status==="closed"?C.blue:C.red}/>
+          </div>
+          {/* Detailed history table */}
+          <TW>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <thead>
+                <tr style={{background:"#1B3A6C"}}>
+                  {["#","Receipt No","Date","Amount","Mode","EMI Amt","Late Days","Late Fine","Collector","Remarks"].map(h=>(
+                    <th key={h} style={{padding:"7px 10px",color:"#fff",fontWeight:700,fontSize:11,
+                      textAlign:["Amount","EMI Amt","Late Fine"].includes(h)?"right":"left",
+                      whiteSpace:"nowrap",borderRight:"1px solid rgba(255,255,255,.1)"}}>{h}</th>
+                  ))}
                 </tr>
-              )):<tr><td colSpan={9} style={{textAlign:"center",padding:28,color:C.txMt}}>No payment history for this account.</td></tr>}
-            </tbody>
-          </table>
-        </TW>
+              </thead>
+              <tbody>
+                {allPay.length?(
+                  allPay.map((p,i)=>(
+                    <tr key={p.id} className="tr" style={{background:i%2?C.str:C.white}}>
+                      <TD c={<span style={{color:C.txMt,fontFamily:"'IBM Plex Mono',monospace"}}>{p.idx}</span>} ct/>
+                      <TD c={<span style={{color:C.amber,fontWeight:700,fontFamily:"'IBM Plex Mono',monospace"}}>{p.rcptNo}</span>}/>
+                      <TD c={fmtD(p.date)}/>
+                      <TD c={<span style={{fontWeight:800,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(p.amount)}</span>} r/>
+                      <TD c={<Bdg c={p.mode||"Cash"} color="blue"/>}/>
+                      <TD c={fmtN(p.emiAmount)} r mn/>
+                      <TD c={p.lateDays>0?<Bdg c={`${p.lateDays}d`} color="red"/>:<Bdg c="0" color="green"/>} ct/>
+                      <TD c={p.lateCharge>0?<span style={{color:C.red,fontFamily:"'IBM Plex Mono',monospace"}}>{fmtN(p.lateCharge)}</span>:<span style={{color:C.txMt}}>—</span>} r/>
+                      <TD c={p.collector||"—"}/>
+                      <TD c={p.remarks||"—"} sm/>
+                    </tr>
+                  ))
+                ):(
+                  <tr><td colSpan={10} style={{textAlign:"center",padding:36,color:C.txMt,fontSize:13}}>
+                    No payment history found for <strong>{sel.customerName}</strong>.
+                  </td></tr>
+                )}
+              </tbody>
+              {allPay.length>0&&(
+                <tfoot>
+                  <tr style={{background:"#E8F5E9",borderTop:`2px solid ${C.green}`}}>
+                    <td colSpan={3} style={{padding:"8px 10px",fontWeight:800,fontSize:13,textAlign:"right",color:C.tx}}>Grand Total</td>
+                    <td style={{padding:"8px 10px",textAlign:"right",fontWeight:800,fontSize:15,
+                      color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>{fmt(totColl)}</td>
+                    <td colSpan={6}/>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </TW>
+        </>
       )}
-      {!sel&&<div style={{textAlign:"center",padding:"48px 0",background:C.white,borderRadius:7,border:`2px dashed ${C.bdr}`}}>
-        <p style={{fontSize:28}}>📋</p><p style={{fontSize:13,color:C.txMt,fontWeight:600}}>Enter A/c No and click Search to view history</p>
-      </div>}
+      {!sel&&(
+        <div style={{textAlign:"center",padding:"56px 0",background:C.white,borderRadius:7,
+          border:`2px dashed ${C.bdr}`,color:C.txMt}}>
+          <p style={{fontSize:34,marginBottom:10}}>📋</p>
+          <p style={{fontWeight:700,fontSize:14}}>HP Party History</p>
+          <p style={{fontSize:12,marginTop:8}}>Type an A/c No or customer name in the field above to search</p>
+          <p style={{fontSize:11,marginTop:6}}>Press <strong style={{color:C.amber}}>F8</strong> anywhere to open this screen</p>
+        </div>
+      )}
     </div>
   );
 };
@@ -1764,8 +1900,31 @@ export default function App() {
   useEffect(()=>{
     const h=e=>{
       if(e.ctrlKey&&e.key==="F12"){e.preventDefault();setShowCalc(c=>!c);return;}
+      if(e.ctrlKey&&e.key==="F11"){e.preventDefault();setPage("reloan");return;}
       if(e.ctrlKey)return;
-      const map={F2:"rpt_search",F7:"hp_ledger",F8:"ft_history",F9:"voucher",F10:"acc_cash"};
+      /* ── Keyboard Shortcuts (matching Express Finance System) ─────────
+         F2  = Search Customer
+         F4  = HP Ledger (Alter)
+         F5  = HP Receipt Creation      ← confirmed by user
+         F6  = Settlement Creation      ← confirmed by user
+         F7  = HP Ledger (New)
+         F8  = HP Party History         ← confirmed by user
+         F9  = Voucher Entry
+         F10 = Cash Book
+         F11 = HL Payment
+         Ctrl+F12 = Calculator
+      ──────────────────────────────────────────────────────────────── */
+      const map={
+        F2:"rpt_search",
+        F4:"hp_ledger",
+        F5:"hp_receipt",
+        F6:"settlement",
+        F7:"hp_ledger",
+        F8:"rpt_hist",
+        F9:"voucher",
+        F10:"acc_cash",
+        F11:"hl_payment",
+      };
       if(map[e.key]){e.preventDefault();setPage(map[e.key]);}
     };
     window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);
@@ -1838,7 +1997,7 @@ export default function App() {
       <div style={{display:"flex",height:"100vh",overflow:"hidden",background:C.bg,fontFamily:"'IBM Plex Sans',sans-serif"}}>
         <Sidebar page={page} setPage={p=>{setPage(p);if(p!=="hp_receipt")setRcptInit(null);if(p!=="settlement")setStlInit(null);if(p!=="rpt_hist")setHistInit(null);}} user={user} onLogout={()=>setUser(null)} onCalc={()=>setShowCalc(c=>!c)}/>
         <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
-          <Topbar page={page} co={settings?.company} user={user}/>
+          <Topbar page={page} co={settings?.company} user={user} setPage={setPage}/>
           <div style={{flex:1,overflowY:"auto",padding:13}}>{getPage()}</div>
         </div>
       </div>
@@ -1847,4 +2006,4 @@ export default function App() {
       {showCalc&&<Calc onClose={()=>setShowCalc(false)}/>}
     </>
   );
-} 
+}
