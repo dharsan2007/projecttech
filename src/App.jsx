@@ -1847,4 +1847,4 @@ export default function App() {
       {showCalc&&<Calc onClose={()=>setShowCalc(false)}/>}
     </>
   );
-}
+} 
